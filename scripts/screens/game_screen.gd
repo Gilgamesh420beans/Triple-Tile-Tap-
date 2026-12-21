@@ -5,25 +5,33 @@ extends Control
 ## - Only uncovered tiles can be tapped.
 ## - A tapped tile moves into the tray straight away, uncovering what was under it.
 ## - Three of the same animal in the tray clear.
-## - If the tray is still full after matches clear, the level is lost.
-## - Normal game: one free Rewind per attempt; after that, watch an ad for another.
+## - The tray has 5 slots (6 if the player bought the 6th slot). If it is still
+##   full after matches clear, the "Out of space" pop-up offers a way out.
+## - ONE powerup per level (per attempt): Rewind (puts the last 3 tiles back),
+##   God tile, or +1 Slot (up to 6). Watch a short ad to use it, or it's free
+##   for ad-free players. It can be used during play or from the pop-up.
 ## - God tile: pick any animal still on the board, confirm twice, and its most
-##   buried tile jumps into the tray. Stock is saved; watch an ad for more.
-## - +1 Slot once per attempt.
-## - New Game+: Undo has no limit; optionally one fewer tray slot.
-## - Dev mode: unlimited boosters, no ads, "Win this level" in the pause menu.
+##   buried tile jumps into the tray.
+## - Out of space: Rewind (ad) / God tile (ad) if the powerup is still unused,
+##   buy the 6th slot forever, try again, or go to the menu.
+## - New Game+: a free Undo with no limit (one move at a time); optionally one
+##   fewer tray slot.
+## - Dev mode: unlimited powerups, no ads, "Win this level" in the pause menu.
 ## - Levels 100–108: a gold letter is buried under a block and appears as you dig.
 
 const LIFT := 0.14          # how far each layer is drawn up-left, in grid units
 const FLY_TIME := 0.22
 const POP_TIME := 0.24
 const MAX_UNDO := 60        # undo snapshots kept (oldest dropped), so memory can't grow without limit
+const MAX_SLOTS := 6        # the tray never grows past this
+const REWIND_TILES := 3     # how many tiles a Rewind puts back on the board
+const POWERUPS_PER_LEVEL := 1
 
 var main: Node
 var level := 1
 
 var _ngp := false
-var _base_cap := 7
+var _base_cap := 5
 var _tiles: Array = []      # [{id, pos: Vector3i, type, gold}]
 var _cov: Dictionary        # {above: [[ids]], below: [[ids]]}
 var _rem := {}              # ids still on the board
@@ -31,9 +39,9 @@ var _block := PackedInt32Array()  # how many remaining tiles sit on each tile
 var _nodes := {}            # id -> TileView on the board
 var _inlay: Array = []      # [[Panel, Vector3i]] gold marks under the hidden letter
 var _hand: Array = []
-var _cap := 7
+var _cap := 5
 var _undo: Array = []
-var _used_rewind := false
+var _powerups_used := 0
 var _used_slot := false
 var _busy := false
 var _bounds := {}
@@ -130,13 +138,14 @@ func _build_ui() -> void:
 	_tray.add_theme_constant_override("separation", 8)
 	_tray_panel.add_child(_tray)
 	resized.connect(_on_screen_resized)
+	Shop.changed.connect(_on_shop_changed)
 
 	var boosts := HBoxContainer.new()
 	boosts.alignment = BoxContainer.ALIGNMENT_CENTER
 	boosts.add_theme_constant_override("separation", 10)
 	_rewind_btn = UI.button("↶ Rewind", false, _rewind_pressed)
 	_god_btn = UI.button("God tile", false, _god_pressed)
-	_slot_btn = UI.button("+1 Slot", false, _extra_slot)
+	_slot_btn = UI.button("+1 Slot", false, _slot_pressed)
 	for b in [_rewind_btn, _god_btn, _slot_btn]:
 		b.custom_minimum_size = Vector2(212, 88)
 		b.add_theme_font_size_override("font_size", 26)
@@ -160,8 +169,11 @@ func _build_ui() -> void:
 
 func _start() -> void:
 	_ngp = Settings.ngp_mode
-	_base_cap = 6 if _ngp and Settings.ngp_minus_slot else 7
-	_lv = BoardGenerator.build_level(level, Animals.pool_size())
+	var minus := _ngp and Settings.ngp_minus_slot
+	# the board is built to be winnable with the smallest tray this mode allows
+	var solve_cap := BoardGenerator.HAND_CAPACITY - (1 if minus else 0)
+	_base_cap = solve_cap + (1 if Settings.slot6_owned else 0)
+	_lv = BoardGenerator.build_level(level, Animals.pool_size(), solve_cap)
 	_tiles = _lv["tiles"]
 	var pos: Array = []
 	for t in _tiles:
@@ -173,7 +185,7 @@ func _start() -> void:
 	_hand.clear()
 	_cap = _base_cap
 	_undo.clear()
-	_used_rewind = false
+	_powerups_used = 0
 	_used_slot = false
 	_busy = false
 	var x0 := 999
@@ -197,6 +209,10 @@ func _start() -> void:
 		_show_toast("A hidden letter is buried here. Dig it out!")
 	else:
 		_show_toast("%s · %s" % [_lv["cfg"]["tier"], _lv["name"]])
+	if level <= 2 and not _ngp:
+		await get_tree().create_timer(2.4).timeout
+		if is_inside_tree() and not _tiles.is_empty():
+			_show_toast("Tip: you get one powerup per level")
 
 
 # ---------------------------------------------------------------- board
@@ -297,7 +313,7 @@ func _render_tray(hidden_id := -1) -> void:
 		_tray.remove_child(c)  # remove now, so old slots don't widen the tray this frame
 		c.queue_free()
 	var s := _slot_size()
-	for i in _cap:
+	for i in maxi(_cap, _hand.size()):
 		var slot := Panel.new()
 		slot.custom_minimum_size = Vector2(s, s * 1.05)
 		var sb := StyleBoxFlat.new()
@@ -330,7 +346,7 @@ func _tray_tile(id: int) -> TileView:
 # ---------------------------------------------------------------- moves
 
 func _on_tile_tapped(id: int) -> void:
-	if _busy or not _rem.has(id) or _block[id] > 0:
+	if _busy or not _rem.has(id) or _block[id] > 0 or _hand.size() >= _cap:
 		return
 	_take(id)
 
@@ -455,19 +471,32 @@ func _won() -> void:
 func _lost() -> void:
 	Sfx.play("lose")
 	Settings.buzz(60)
-	var o := Overlay.make("Tray full", "No more room. Use a booster or try again.")
-	if _can_rewind():
+	var o := Overlay.make("Out of space", "Your tray is full. How do you want to carry on?")
+	var free := _powerup_free()
+	if _powerup_left():
+		if not _undo.is_empty():
+			o.add_button(("↶ Rewind %d tiles" if free else "▶ Watch an ad: Rewind %d tiles") % REWIND_TILES, func():
+				o.close()
+				_rewind_pressed(), true)
+		if not _rescue_animals().is_empty():
+			o.add_button("God tile" if free else "▶ Watch an ad: God tile", func():
+				o.close()
+				_god_pick(true), true)
+	elif _ngp and not _undo.is_empty():
 		o.add_button("↶ Undo last move", func():
 			o.close()
-			_rewind(), true)
-	elif not _undo.is_empty():
-		o.add_button("▶ Watch an ad to undo", func():
+			_undo_one(), true)
+	if not Settings.slot6_owned and _base_cap < MAX_SLOTS:
+		o.add_button("Get a 6th slot forever · %s" % Shop.prices[Shop.PRODUCT_SLOT], func():
 			o.close()
-			_rewind_pressed(), true)
-	if not _used_slot:
-		o.add_button("+1 Slot", func():
-			o.close()
-			_extra_slot(), true)
+			Shop.buy(main, Shop.PRODUCT_SLOT, func(bought: bool):
+				# cancelled: bring this pop-up back, so the player isn't left stuck
+				if not bought and is_inside_tree() and _hand.size() >= _cap:
+					_lost()), true)
+	if not _powerup_left():
+		var note := UI.label("You've used this level's powerup.", 22, false, UI.SOFT)
+		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		o.box.add_child(note)
 	o.add_button("Try again", func(): main.start_level(level))
 	o.add_button("Main menu", func(): main.show_menu())
 	if Settings.dev_mode:
@@ -477,46 +506,105 @@ func _lost() -> void:
 	main.add_overlay(o)
 
 
-# ---------------------------------------------------------------- boosters
+## The 6th slot was bought (here or from the shop): add it right away. If the
+## tray was full, the player can carry on.
+func _on_shop_changed() -> void:
+	if _tiles.is_empty():
+		return
+	_update_hud()  # ad-free changes the ▶ marks
+	if not Settings.slot6_owned:
+		return
+	var minus := _ngp and Settings.ngp_minus_slot
+	var want := BoardGenerator.HAND_CAPACITY - (1 if minus else 0) + 1
+	if _base_cap >= want:
+		return
+	_base_cap = want
+	_cap = mini(maxi(_cap + 1, _base_cap), MAX_SLOTS)
+	Sfx.play("boost")
+	_render_tray()
+	_update_hud()
+	_show_toast("6th slot unlocked. Thank you!")
+
+
+# ---------------------------------------------------------------- powerups
+
+func _powerup_left() -> bool:
+	return Settings.dev_mode or _powerups_used < POWERUPS_PER_LEVEL
+
+
+## Ad-free players (and dev mode) use their powerup without an ad.
+func _powerup_free() -> bool:
+	return Settings.dev_mode or Shop.ads_removed()
+
+
+## Runs `apply` as this level's powerup: after an ad, or straight away when
+## ad-free. Nothing is used up if the ad is closed early.
+func _use_powerup(what: String, apply: Callable) -> void:
+	if not _powerup_left():
+		_show_toast("One powerup per level. You've used it.")
+		return
+	Shop.reward(main, what, func():
+		if not is_inside_tree() or _tiles.is_empty() or not _powerup_left():
+			return
+		_powerups_used += 1
+		apply.call())
+
 
 func _can_rewind() -> bool:
-	return not _undo.is_empty() and (_ngp or Settings.dev_mode or not _used_rewind)
+	return not _undo.is_empty() and (_ngp or _powerup_left())
 
 
-## The Rewind button: free the first time, then via an ad (or free when ad-free).
+## The Rewind button. New Game+: a free Undo of one move, as often as you like.
+## Otherwise: this level's powerup, putting the last 3 tiles back.
 func _rewind_pressed() -> void:
 	if _busy or _undo.is_empty():
 		return
-	if _can_rewind():
-		_rewind()
+	if _ngp:
+		_undo_one()
 	else:
-		Shop.reward(main, "one more Rewind", _rewind_after_ad)
+		_use_powerup("Rewind %d tiles" % REWIND_TILES, _rewind)
 
 
-func _rewind_after_ad() -> void:
-	_used_rewind = false
-	_rewind()
-
-
-func _rewind() -> void:
-	if _busy or not _can_rewind():
+func _undo_one() -> void:
+	if _busy or _undo.is_empty():
 		return
-	var s: Dictionary = _undo.pop_back()
+	_restore(_undo.pop_back())
+	_show_toast("Last move undone")
+
+
+## Puts the last few tiles back where they were (matches made meanwhile undone too).
+func _rewind() -> void:
+	if _undo.is_empty():
+		return
+	var s: Dictionary = {}
+	var k := 0
+	while k < REWIND_TILES and not _undo.is_empty():
+		s = _undo.pop_back()
+		k += 1
+	_restore(s)
+	_show_toast("%d tiles back on the board" % k if k != 1 else "1 tile back on the board")
+
+
+func _restore(s: Dictionary) -> void:
 	_rem = s["rem"]
 	_hand = s["hand"]
-	if not _ngp:
-		_used_rewind = true
+	_busy = false
 	Sfx.play("boost")
 	_rebuild_board()
 	_render_tray()
 	_update_hud()
-	_show_toast("Last move undone")
+
+
+func _slot_pressed() -> void:
+	if _busy or _used_slot or _cap >= MAX_SLOTS:
+		return
+	_use_powerup("+1 tray slot", _extra_slot)
 
 
 func _extra_slot() -> void:
-	if _busy or _used_slot:
+	if _used_slot or _cap >= MAX_SLOTS:
 		return
-	_cap = _base_cap + 1
+	_cap += 1
 	_used_slot = true
 	Sfx.play("boost")
 	_render_tray()
@@ -528,17 +616,19 @@ func _extra_slot() -> void:
 
 func _update_hud() -> void:
 	_left_label.text = "  %s%d tiles left" % ["New Game+ · " if _ngp else "", _rem.size()]
-	_rewind_btn.disabled = _undo.is_empty()
+	var left := _powerup_left()
+	var mark := "" if _powerup_free() else "▶ "  # ▶ = watch an ad
 	if _ngp:
 		_rewind_btn.text = "↶ Undo"
-	elif _can_rewind() or _undo.is_empty():
-		_rewind_btn.text = "↶ Rewind"
+		_rewind_btn.disabled = _undo.is_empty()
 	else:
-		_rewind_btn.text = "▶ Rewind"  # ▶ = watch an ad
-	var gods := Settings.god_tiles
-	_god_btn.text = "God ∞" if Settings.dev_mode else ("God ×%d" % gods if gods > 0 else "▶ God tile")
-	_slot_btn.disabled = _used_slot
-	_slot_btn.text = "+1 Used" if _used_slot else "+1 Slot"
+		_rewind_btn.text = "↶ Rewind" if mark == "" else "▶ Rewind"
+		_rewind_btn.disabled = _undo.is_empty() or not left
+	_god_btn.text = mark + "God tile"
+	_god_btn.disabled = not left or _rem.is_empty()
+	var full := _cap >= MAX_SLOTS
+	_slot_btn.text = "6 slots" if full else mark + "+1 Slot"
+	_slot_btn.disabled = full or _used_slot or not left
 
 
 func _show_toast(text: String) -> void:
@@ -569,23 +659,43 @@ func _pause() -> void:
 func _god_pressed() -> void:
 	if _busy or _rem.is_empty():
 		return
-	if Settings.god_tiles > 0 or Settings.dev_mode:
-		_god_pick()
-	else:
-		Shop.reward(main, "one God tile", func():
-			Settings.god_tiles += 1
-			Settings.save()
-			_update_hud()
-			_god_pick())
+	if not _powerup_left():
+		_show_toast("One powerup per level. You've used it.")
+		return
+	_god_pick(false)
 
 
-## Step 1: choose an animal that is still on the board.
-func _god_pick() -> void:
+## Animals that would clear straight away: two in the tray and one still on the
+## board. These are the only useful choices when the tray is already full.
+func _rescue_animals() -> Array:
+	var inhand := {}
+	for h in _hand:
+		var a: int = _tiles[h]["type"]
+		inhand[a] = inhand.get(a, 0) + 1
+	var out: Array = []
+	for a in inhand:
+		if inhand[a] >= 2:
+			for id in _rem:
+				if _tiles[id]["type"] == a:
+					out.append(a)
+					break
+	return out
+
+
+## Step 1: choose an animal that is still on the board. When rescuing a full
+## tray, only animals that would make a match are shown.
+func _god_pick(rescue := false) -> void:
 	var counts := {}
+	var only: Array = _rescue_animals() if rescue else []
 	for id in _rem:
 		var a: int = _tiles[id]["type"]
+		if rescue and not only.has(a):
+			continue
 		counts[a] = counts.get(a, 0) + 1
-	var o := Overlay.make("God tile", "Pick the animal you want. Its most buried tile jumps into your tray.")
+	var msg := "Pick the animal you want. Its most buried tile jumps into your tray."
+	if rescue:
+		msg = "Your tray is full. Pick one of these to make a match."
+	var o := Overlay.make("God tile", msg)
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 12)
@@ -609,17 +719,22 @@ func _god_pick() -> void:
 		var animal: int = a
 		b.pressed.connect(func():
 			o.close()
-			_god_confirm(animal))
+			_god_confirm(animal, rescue))
 		grid.add_child(b)
 	var c := CenterContainer.new()
 	c.add_child(grid)
 	o.box.add_child(c)
-	o.add_button("Cancel", o.close)
+	if rescue:
+		o.add_button("Back", func():
+			o.close()
+			_lost())
+	else:
+		o.add_button("Cancel", o.close)
 	main.add_overlay(o)
 
 
 ## Step 2: double-check before using it.
-func _god_confirm(animal: int) -> void:
+func _god_confirm(animal: int, rescue := false) -> void:
 	var o := Overlay.make("Use your God tile?", "Your God tile will become a %s." % Animals.label(animal))
 	var holder := CenterContainer.new()
 	var box := Control.new()
@@ -630,13 +745,21 @@ func _god_confirm(animal: int) -> void:
 	box.add_child(t)
 	holder.add_child(box)
 	o.box.add_child(holder)
-	o.add_button("Yes, make it a %s" % Animals.label(animal), func():
+	var yes := "Yes, make it a %s" % Animals.label(animal)
+	if not _powerup_free():
+		yes = "▶ Yes, watch an ad for a %s" % Animals.label(animal)
+	o.add_button(yes, func():
 		o.close()
-		_god_use(animal), true)
+		_use_powerup("God tile: %s" % Animals.label(animal), func(): _god_use(animal)), true)
 	o.add_button("No, pick again", func():
 		o.close()
-		_god_pick())
-	o.add_button("Cancel", o.close)
+		_god_pick(rescue))
+	if rescue:
+		o.add_button("Back", func():
+			o.close()
+			_lost())
+	else:
+		o.add_button("Cancel", o.close)
 	main.add_overlay(o)
 
 
@@ -651,9 +774,7 @@ func _god_use(animal: int) -> void:
 			best = id
 	if best < 0:
 		return
-	if not Settings.dev_mode:
-		Settings.god_tiles -= 1
-		Settings.save()
+	_busy = false  # a full tray may be waiting on this
 	_show_toast("God tile: %s!" % Animals.label(animal))
 	_take(best)
 

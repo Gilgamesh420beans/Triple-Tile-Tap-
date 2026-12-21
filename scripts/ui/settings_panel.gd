@@ -10,7 +10,7 @@ static func open(host: Control) -> Overlay:
 	_toggle(o.box, "Sound effects", Settings.sfx_on, func(v): _save_setting("sfx_on", v))
 	_slider(o.box, Settings.sfx_vol, func(v): _save_setting("sfx_vol", v, true))
 	_toggle(o.box, "Vibration", Settings.haptics_on, func(v): _save_setting("haptics_on", v))
-	o.add_button("Remove ads", func():
+	o.add_button("Shop: remove ads, 6th slot", func():
 		o.close()
 		Shop.open_store(host))
 	var row := HBoxContainer.new()

@@ -22,7 +22,7 @@ var ngp_minus_slot := false  # play with one fewer tray slot
 var ngp_clears := 0          # how many times New Game+ has been finished
 
 # Boosters and purchases
-var god_tiles := 3                # God tiles in stock (watch an ad for more)
+var slot6_owned := false          # bought the 6th tray slot (one-time purchase, kept forever)
 var adfree_year_until := 0.0      # unix time; from the yearly subscription
 var adfree_ten_until := 0.0       # unix time; from the 10-year purchase
 
@@ -65,9 +65,9 @@ func _ready() -> void:
 	ngp_best = c.get_value("ngp", "best", 0)
 	ngp_minus_slot = c.get_value("ngp", "minus_slot", false)
 	ngp_clears = c.get_value("ngp", "clears", 0)
-	god_tiles = c.get_value("boosters", "god_tiles", 3)
 	adfree_year_until = c.get_value("purchases", "year_until", 0.0)
 	adfree_ten_until = c.get_value("purchases", "ten_until", 0.0)
+	slot6_owned = c.get_value("purchases", "slot6", false)
 	dev_visible = dev_allowed() and (editor or c.get_value("dev", "visible", false))
 	dev_mode = dev_visible and c.get_value("dev", "mode", editor)
 
@@ -101,9 +101,9 @@ func save_now() -> void:
 	c.set_value("ngp", "best", ngp_best)
 	c.set_value("ngp", "minus_slot", ngp_minus_slot)
 	c.set_value("ngp", "clears", ngp_clears)
-	c.set_value("boosters", "god_tiles", god_tiles)
 	c.set_value("purchases", "year_until", adfree_year_until)
 	c.set_value("purchases", "ten_until", adfree_ten_until)
+	c.set_value("purchases", "slot6", slot6_owned)
 	c.set_value("dev", "visible", dev_visible)
 	c.set_value("dev", "mode", dev_mode)
 	c.save(PATH)
@@ -133,8 +133,7 @@ func reset_progress() -> void:
 	ngp_mode = false
 	ngp_best = 0
 	ngp_clears = 0
-	god_tiles = 3
-	save()
+	save()  # purchases are kept: they belong to the player's Apple account
 
 
 func complete_level(n: int) -> void:

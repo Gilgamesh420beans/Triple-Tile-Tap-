@@ -34,3 +34,4 @@ jobs:
           grep -q "failures: 0" test.log
           grep -q "pop-ups, certificate, credits and level select opened" test.log
           ! grep -q "SCRIPT ERROR" test.log
+          ! grep -q "^FAIL" test.log

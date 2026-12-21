@@ -17,7 +17,7 @@ func _run() -> void:
 	Settings.ngp_minus_slot = false
 	Settings.adfree_year_until = 0.0
 	Settings.adfree_ten_until = 0.0
-	Settings.god_tiles = 3
+	Settings.slot6_owned = false
 	var fails := 0
 	var designs := {}
 	var t0 := Time.get_ticks_msec()
@@ -35,6 +35,12 @@ func _run() -> void:
 			if gold != Shapes.glyph_cells(Shapes.MESSAGE[Shapes.letter_index(n)]).size():
 				fails += 1
 				print("FAIL letter tiles on level ", n)
+	# New Game+ with one fewer slot: boards must be winnable with 4 slots
+	for n in range(1, LevelData.LEVEL_COUNT + 1, 10):
+		var lv4 := BoardGenerator.build_level(n, Animals.pool_size(), 4)
+		if not lv4["ok"]:
+			fails += 1
+			print("FAIL 4-slot level ", n)
 	print("generated %d levels in %d ms, %d designs, failures: %d" % [LevelData.LEVEL_COUNT, Time.get_ticks_msec() - t0, designs.size(), fails])
 
 	var saved_best := Settings.best_level
@@ -61,24 +67,23 @@ func _run() -> void:
 	main.start_level(5)
 	await get_tree().process_frame
 	var g: Control = main._current
-	print("NG+ tray slots: ", g._cap, " (expect 6)")
+	print("NG+ tray slots: ", g._cap, " (expect 4)")
 	for i in 3:
-		var free: Array = []
-		for id in g._rem:
-			if g._block[id] == 0:
-				free.append(id)
-		g._on_tile_tapped(free[0])
+		g._on_tile_tapped(_free_tiles(g)[0])
 		await get_tree().create_timer(0.6).timeout
-	g._rewind()
-	g._rewind()
+	g._rewind_pressed()
+	g._rewind_pressed()
 	print("NG+ after two undos, tray has ", g._hand.size(), " (expect 1), undo still available: ", g._can_rewind())
 	Settings.ngp_mode = false
+	Settings.ngp_minus_slot = false
 
-	# God tile: pick an animal, its most buried tile goes to the tray
-	Settings.god_tiles = 2
+	# Normal game: 5 slots
 	main.start_level(300)
 	await get_tree().process_frame
 	g = main._current
+	print("Normal tray slots: ", g._cap, " (expect 5)")
+
+	# God tile as the level's powerup: an ad, then the most buried tile of that animal
 	var buried := -1
 	for id in g._rem:
 		if g._block[id] > 0:
@@ -86,41 +91,75 @@ func _run() -> void:
 			break
 	var animal: int = g._tiles[buried]["type"]
 	var before: int = g._rem.size()
-	g._god_use(animal)
+	g._god_confirm(animal)
+	await get_tree().process_frame
+	_press(main, "Use your God tile?", "▶ Yes, watch an ad")
+	await get_tree().process_frame
+	var ad_shown := _overlay(main, "Advert") != null
+	await get_tree().create_timer(3.3).timeout
+	_press(main, "Advert", "Collect reward")
 	await get_tree().create_timer(0.8).timeout
 	var took_buried := false
 	for t in g._tiles:
 		if t["type"] == animal and not g._rem.has(t["id"]):
 			took_buried = true
-	print("God tile: board %d -> %d, stock %d (expect 1), took that animal: %s" % [before, g._rem.size(), Settings.god_tiles, took_buried])
+	print("God tile: ad shown %s, board %d -> %d, took that animal: %s, powerups used %d (expect 1)" % [ad_shown, before, g._rem.size(), took_buried, g._powerups_used])
+	g._rewind_pressed()
+	await get_tree().process_frame
+	print("Second powerup refused: %s, buttons off: %s" % [_overlay(main, "Advert") == null, g._rewind_btn.disabled and g._god_btn.disabled and g._slot_btn.disabled])
 
-	# Rewind after the free one: plays a (test) ad, then rewinds
+	# Rewind as the powerup: puts the last 3 tiles back
 	main.start_level(301)
 	await get_tree().process_frame
 	g = main._current
-	for i in 2:
-		var free2: Array = []
-		for id in g._rem:
-			if g._block[id] == 0:
-				free2.append(id)
-		g._on_tile_tapped(free2[0])
+	var start_n: int = g._rem.size()
+	for i in 4:
+		g._on_tile_tapped(_free_tiles(g)[0])
 		await get_tree().create_timer(0.6).timeout
-	g._rewind_pressed()  # free
+	g._rewind_pressed()
 	await get_tree().process_frame
-	var hand_after_free: int = g._hand.size()
-	g._rewind_pressed()  # needs an ad now
-	await get_tree().process_frame
-	var ad_overlay: Overlay = null
-	for c in main.get_children():
-		if c is Overlay and c.box.get_child(0).text == "Advert":
-			ad_overlay = c
-	print("Rewind: free one used (tray %d), ad shown for the next: %s" % [hand_after_free, ad_overlay != null])
 	await get_tree().create_timer(3.3).timeout
-	for b in ad_overlay.box.get_children():
-		if b is Button and b.text == "Collect reward":
-			b.pressed.emit()
+	_press(main, "Advert", "Collect reward")
 	await get_tree().process_frame
-	print("Rewind after ad: tray now %d (expect 0)" % g._hand.size())
+	print("Rewind: board %d after 4 taps and a rewind (expect %d)" % [g._rem.size(), start_n - 1])
+
+	# Out of space: fill the tray, then buy the 6th slot from the pop-up (test purchase)
+	main.start_level(400)
+	await get_tree().process_frame
+	g = main._current
+	var guard := 0
+	while _overlay(main, "Out of space") == null and guard < 40:
+		guard += 1
+		var inhand := {}
+		for h in g._hand:
+			inhand[g._tiles[h]["type"]] = true
+		var pick: int = _free_tiles(g)[0]
+		for id in _free_tiles(g):
+			if not inhand.has(g._tiles[id]["type"]):
+				pick = id
+				break
+		g._on_tile_tapped(pick)
+		await get_tree().create_timer(0.6).timeout
+	var lost := _overlay(main, "Out of space")
+	var labels: Array = []
+	for c in lost.box.get_children():
+		if c is Button:
+			labels.append(c.text)
+	print("Out of space options: ", labels)
+	_press(main, "Out of space", "Get a 6th slot forever")
+	await get_tree().process_frame
+	_press(main, "Test purchase", "Cancel")
+	await get_tree().process_frame
+	print("Cancelled purchase brings the pop-up back: ", _overlay(main, "Out of space") != null)
+	_press(main, "Out of space", "Get a 6th slot forever")
+	await get_tree().process_frame
+	_press(main, "Test purchase", "Buy (test)")
+	await get_tree().process_frame
+	print("After buying: slot6 owned %s, tray %d/%d (expect 5/6), +1 button says '%s'" % [Settings.slot6_owned, g._hand.size(), g._cap, g._slot_btn.text])
+	main.start_level(401)
+	await get_tree().process_frame
+	print("Next level starts with %d slots (expect 6)" % main._current._cap)
+	Settings.slot6_owned = false
 
 	# Test-mode purchase removes ads
 	Settings.adfree_year_until = 0.0
@@ -196,7 +235,7 @@ func _run() -> void:
 	Settings.best_level = saved_best
 	Settings.ngp_unlocked = false
 	Settings.ngp_minus_slot = false
-	Settings.god_tiles = 3
+	Settings.slot6_owned = false
 	Settings.dev_mode = false
 	Settings.ngp_mode = false
 	Settings.save()
@@ -211,13 +250,12 @@ func _autoplay(game: Control) -> String:
 		for c in game.main.get_children():
 			if c is Overlay:
 				var title: String = c.box.get_child(0).text
-				if title == "Tray full":
+				if title == "Out of space":
 					c.close()
-					if game._can_rewind() and rewinds < 3:
-						rewinds += 1
+					# use the level's one powerup without the ad
+					if game._powerup_left() and not game._undo.is_empty():
+						game._powerups_used += 1
 						game._rewind()
-					elif not game._used_slot:
-						game._extra_slot()
 					else:
 						return "lose"
 				elif title != "Paused":
@@ -253,3 +291,31 @@ func _autoplay(game: Control) -> String:
 		game._on_tile_tapped(best)
 		await get_tree().create_timer(0.55).timeout
 	return "lose"
+
+
+static func _free_tiles(g: Control) -> Array:
+	var free: Array = []
+	for id in g._rem:
+		if g._block[id] == 0:
+			free.append(id)
+	return free
+
+
+static func _overlay(main: Node, title: String) -> Overlay:
+	for c in main.get_children():
+		if c is Overlay and not c.is_queued_for_deletion() and c.box.get_child(0).text == title:
+			return c
+	return null
+
+
+## Presses the button whose text starts with `start` in the pop-up titled `title`.
+static func _press(main: Node, title: String, start: String) -> void:
+	var o := _overlay(main, title)
+	if o == null:
+		print("FAIL no pop-up '%s'" % title)
+		return
+	for b in o.box.get_children():
+		if b is Button and b.text.begins_with(start):
+			b.pressed.emit()
+			return
+	print("FAIL no button '%s' in '%s'" % [start, title])

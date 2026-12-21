@@ -11,13 +11,13 @@ This policy explains what information the game uses and why.
 
 ## Information the game keeps on your device
 
-Your level progress, settings, the name you type on your certificate, and your
-God tile count are saved only on your device. I don't receive them.
+Your level progress, settings, the name you type on your certificate, and what
+you've bought are saved only on your device. I don't receive them.
 
 ## Advertising (Google AdMob)
 
-The game can show optional video ads that you choose to watch for extra Rewinds
-or God tiles. Ads are provided by Google AdMob. To show ads, Google may collect
+The game can show optional video ads that you choose to watch to use a powerup
+(Rewind, God tile or an extra slot). Ads are provided by Google AdMob. To show ads, Google may collect
 information such as your device's advertising identifier (only if you allow
 tracking when asked), IP address, approximate location, device type, and how
 you interact with ads. Google uses this to deliver, measure and, with your
@@ -31,7 +31,7 @@ permission, personalise ads.
 
 ## Purchases
 
-The "Remove ads" purchases are handled by Apple. I don't receive your payment
+Purchases (ad-free and the 6th tray slot) are handled by Apple. I don't receive your payment
 details. Apple's privacy policy: https://www.apple.com/legal/privacy/
 
 ## Children

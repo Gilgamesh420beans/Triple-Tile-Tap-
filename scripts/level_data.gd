@@ -22,20 +22,30 @@ static func hardness(n: int) -> float:
 	return clampf(f, 0.0, 1.0)
 
 
+## tiles: board size. types: different animals. open/spread: how far apart
+## matching tiles are hidden from each other. flat: how much of the board is the
+## bottom layer (lower = more layers stacked on top). free: at most this many
+## animals can be matched from the top layer before digging.
 static func level_cfg(n: int) -> Dictionary:
 	if n <= 3:
 		var t := (n - 1) / 2.0
-		return {"tier": "Tutorial", "tiles": [18, 24, 30][n - 1], "types": 4 + n - 1, "open": 1 if n < 3 else 2, "spread": lerpf(0.2, 0.4, t)}
+		return {"tier": "Tutorial", "tiles": [18, 24, 30][n - 1], "types": 4 + n - 1, "open": 1 if n < 3 else 2,
+			"spread": lerpf(0.2, 0.4, t), "flat": 0.95, "free": 99}
 	if n <= 15:
 		var e := (n - 4) / 11.0
-		return {"tier": "Easy", "tiles": int(round(lerpf(36, 66, e) / 3.0)) * 3, "types": int(round(lerpf(6, 10, e))), "open": 2, "spread": lerpf(0.45, 0.6, e)}
-	var f := hardness(n)
+		return {"tier": "Easy", "tiles": int(round(lerpf(39, 75, e) / 3.0)) * 3, "types": int(round(lerpf(6, 10, e))), "open": 2,
+			"spread": lerpf(0.5, 0.65, e), "flat": lerpf(0.75, 0.5, e), "free": 3 if n < 10 else 2}
+	# everything after the first 15 levels starts a fifth of the way up the
+	# difficulty scale, so even the gentlest Medium levels need some digging
+	var g := 0.2 + 0.8 * hardness(n)
 	return {
-		"tier": "Medium" if f < 0.5 else "Hard",
-		"tiles": int(round(lerpf(69, 150, f) / 3.0)) * 3,
-		"types": int(round(lerpf(10, 20, f))),
-		"open": 2 if f < 0.4 else 3,
-		"spread": lerpf(0.6, 0.9, f),
+		"tier": "Medium" if g < 0.55 else "Hard",
+		"tiles": int(round(lerpf(78, 180, g) / 3.0)) * 3,
+		"types": int(round(lerpf(10, 20, g))),
+		"open": 2 if g < 0.35 else 3,
+		"spread": lerpf(0.65, 0.95, g),
+		"flat": lerpf(0.45, 0.26, g),
+		"free": 2 if g < 0.3 else (1 if g < 0.6 else 0),
 	}
 
 

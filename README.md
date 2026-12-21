@@ -29,14 +29,22 @@ Made in memory of a kind and strong grandmother.
 - **After level 108:** a thank-you pop-up.
 - **After level 1000:** a thank-you pop-up, a **Master of Triple Tile Tap certificate**
   with the player's name (saved as a picture), and **New Game+**.
-- **New Game+:** play all 1000 levels again. Optional "one fewer slot" toggle (6 instead
-  of 7) and an Undo button with no limit.
+- **New Game+:** play all 1000 levels again. Optional "one fewer slot" toggle (4 instead
+  of 5) and an Undo button with no limit.
 - **Credits** with the dedication and every source.
+- **Tray:** 5 slots. A 6th can be added for one level with +1 Slot, or kept forever with
+  a one-time purchase.
+- **One powerup per level:** Rewind (puts the last 3 tiles back), God tile, or +1 Slot.
+  Watch a short ad to use it; free for ad-free players.
 - **God tile:** pick any animal still on the board, confirm twice, and its most buried
-  tile jumps into the tray. 3 to start; watch an ad for more.
-- **Rewarded ads** (Google AdMob) refill Rewind (after the free one each level) and God tiles.
-- **Remove ads:** 1-year auto-renewing subscription (~$1) or a 10-year purchase (~$10),
-  plus Restore purchases. Ad-free players get boosters without ads.
+  tile jumps into the tray.
+- **Out of space pop-up:** when the tray fills, offers Rewind or God tile (if the level's
+  powerup is unused), the 6th slot purchase, Try again, or Main menu.
+- **Harder boards:** more layers, and the matches for most top-layer tiles are buried
+  lower down. Every board is checked to be winnable with 5 slots (4 in New Game+ minus
+  one). `tests/difficulty_report.gd` prints layers and difficulty per level.
+- **Purchases:** ad-free for 1 year (auto-renewing, ~$1), ad-free for 10 years (~$10),
+  6th tray slot forever (~$2), plus Restore purchases.
 - **Test mode:** without the plugins (Windows, editor), ads and purchases are simulated.
 - **Dev mode:** every level unlocked, unlimited boosters, no ads, "Win this level". Only in
   the editor and in exports with the custom feature `dev_tools`; never in App Store builds.

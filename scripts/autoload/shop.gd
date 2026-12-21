@@ -1,5 +1,6 @@
 extends Node
-## Rewarded ads (Google AdMob) and the "remove ads" purchases (Apple StoreKit 2).
+## Rewarded ads (Google AdMob) and the purchases (Apple StoreKit 2):
+## ad-free for 1 year, ad-free for 10 years, and a permanent 6th tray slot.
 ##
 ## LIVE MODE — on iPhone, once both plugins are installed (see the setup guide):
 ##   ads:       "AdMob" plugin by Poing Studios      (addons/admob)
@@ -18,6 +19,7 @@ signal changed  # ad-free status or prices changed
 # REPLACE: your App Store Connect product IDs (they must match exactly)
 const PRODUCT_YEAR := "com.yourname.tripletiletap.adfree.year"     # auto-renewable subscription, 1 year
 const PRODUCT_TEN := "com.yourname.tripletiletap.adfree.10years"   # non-renewing subscription
+const PRODUCT_SLOT := "com.yourname.tripletiletap.slot6"           # non-consumable: 6th tray slot forever
 
 # REPLACE: your AdMob rewarded ad unit ID for iOS. This one is Google's test unit,
 # which always shows a test ad. Keep it while testing; never tap your own live ads.
@@ -34,13 +36,14 @@ const TEN_YEARS := 10.0 * 365.25 * 86400.0
 
 var live_ads := false
 var live_iap := false
-var prices := {PRODUCT_YEAR: "$0.99", PRODUCT_TEN: "$9.99"}
+var prices := {PRODUCT_YEAR: "$0.99", PRODUCT_TEN: "$9.99", PRODUCT_SLOT: "$1.99"}
 
 var _rewarded = null          # the loaded AdMob rewarded ad, if any
 var _ads_started := false
 var _iap = null               # GodotIapPlugin autoload
 var _types = null             # godot-iap types script
 var _ump = null               # AdMob User Messaging Platform (consent)
+var _on_done := Callable()    # told whether the purchase in progress went through
 
 
 func _ready() -> void:
@@ -70,11 +73,11 @@ func ads_removed() -> bool:
 func status_text() -> String:
 	var until := maxf(Settings.adfree_year_until, Settings.adfree_ten_until)
 	if Time.get_unix_time_from_system() >= until:
-		return "Ads are on. Watching an ad gives you extra Rewinds and God tiles."
+		return "Ads are on. Watch a short ad to use your powerup each level (one per level)."
 	var d := Time.get_date_dict_from_unix_time(int(until))
 	var months := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 	var renews := " (renews automatically)" if Settings.adfree_year_until >= Settings.adfree_ten_until else ""
-	return "You're ad-free until %d %s %d%s. Boosters refill without ads." % [d["day"], months[d["month"] - 1], d["year"], renews]
+	return "You're ad-free until %d %s %d%s. Your powerup each level is free, no ads." % [d["day"], months[d["month"] - 1], d["year"], renews]
 
 
 # ---------------------------------------------------------------- rewarded ads
@@ -220,7 +223,7 @@ func _setup_iap() -> void:
 		return
 	live_iap = true
 	var req = _types.ProductRequest.new()
-	var skus: Array[String] = [PRODUCT_YEAR, PRODUCT_TEN]
+	var skus: Array[String] = [PRODUCT_YEAR, PRODUCT_TEN, PRODUCT_SLOT]
 	req.skus = skus
 	req.type = _types.ProductQueryType.ALL
 	for p in _iap.fetch_products(req):
@@ -248,7 +251,9 @@ func refresh_entitlements() -> void:
 	changed.emit()
 
 
-func buy(host: Node, product_id: String) -> void:
+## on_done(bought: bool) is called once the purchase finishes or is cancelled.
+func buy(host: Node, product_id: String, on_done := Callable()) -> void:
+	_on_done = on_done
 	if not live_iap:
 		_test_purchase(host, product_id)
 		return
@@ -277,10 +282,19 @@ func _on_purchase_updated(p) -> void:
 	if _iap.has_method("finish_transaction_dict") and p is Dictionary:
 		_iap.finish_transaction_dict(p, false)
 	refresh_entitlements()
+	_finish(true)
 
 
 func _on_purchase_error(err) -> void:
-	push_warning("Purchase error: %s" % str(err))
+	push_warning("Purchase error: %s" % str(err))  # includes the player cancelling
+	_finish(false)
+
+
+func _finish(bought: bool) -> void:
+	var cb := _on_done
+	_on_done = Callable()
+	if cb.is_valid():  # false if the screen that asked has closed since
+		cb.call(bought)
 
 
 func _grant(p, fresh: bool) -> void:
@@ -288,7 +302,9 @@ func _grant(p, fresh: bool) -> void:
 	var when := _seconds(_field(p, ["transactionDate", "transaction_date"], 0.0))
 	if when <= 0.0:
 		when = Time.get_unix_time_from_system()
-	if id == PRODUCT_TEN:
+	if id == PRODUCT_SLOT:
+		Settings.slot6_owned = true  # non-consumable: restored on every device
+	elif id == PRODUCT_TEN:
 		Settings.adfree_ten_until = maxf(Settings.adfree_ten_until, when + TEN_YEARS)
 	elif id == PRODUCT_YEAR and fresh:
 		Settings.adfree_year_until = maxf(Settings.adfree_year_until, when + YEAR_SECONDS)
@@ -297,19 +313,22 @@ func _grant(p, fresh: bool) -> void:
 
 
 func _test_purchase(host: Node, product_id: String) -> void:
-	var name := "Ad-free for 1 year" if product_id == PRODUCT_YEAR else "Ad-free for 10 years"
+	var name: String = {PRODUCT_YEAR: "Ad-free for 1 year", PRODUCT_TEN: "Ad-free for 10 years", PRODUCT_SLOT: "6th tray slot, forever"}[product_id]
 	var o := Overlay.make("Test purchase", "TEST MODE: no money is charged.\n\n%s · %s" % [name, prices[product_id]])
 	o.add_button("Buy (test)", func():
 		o.close()
-		_grant({"productId": product_id, "transactionDate": Time.get_unix_time_from_system()}, true), true)
-	o.add_button("Cancel", o.close)
+		_grant({"productId": product_id, "transactionDate": Time.get_unix_time_from_system()}, true)
+		_finish(true), true)
+	o.add_button("Cancel", func():
+		o.close()
+		_finish(false))
 	host.add_overlay(o)
 
 
 # ---------------------------------------------------------------- the store pop-up
 
 func open_store(host: Node) -> void:
-	var o := Overlay.make("Remove ads")
+	var o := Overlay.make("Shop")
 	var status := UI.label(status_text(), 26, false, UI.SOFT)
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -320,7 +339,11 @@ func open_store(host: Node) -> void:
 	o.add_button("Ad-free for 10 years · %s" % prices[PRODUCT_TEN], func():
 		o.close()
 		buy(host, PRODUCT_TEN), true)
-	var terms := UI.label("1 year: a subscription that renews automatically each year at the same price until you cancel. Cancel any time in Settings > your name > Subscriptions, at least 24 hours before it renews.\n10 years: paid once, never renews, ad-free for 10 years from the purchase date.", 20, false, UI.SOFT)
+	if not Settings.slot6_owned:
+		o.add_button("6th tray slot, forever · %s" % prices[PRODUCT_SLOT], func():
+			o.close()
+			buy(host, PRODUCT_SLOT), true)
+	var terms := UI.label("6th slot: paid once, every level starts with 6 tray slots instead of 5.\n1 year: a subscription that renews automatically each year at the same price until you cancel. Cancel any time in Settings > your name > Subscriptions, at least 24 hours before it renews.\n10 years: paid once, never renews, ad-free for 10 years from the purchase date.", 20, false, UI.SOFT)
 	terms.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	o.box.add_child(terms)
 	o.add_button("Restore purchases", func():
