@@ -7,7 +7,8 @@ extends Control
 ## - Three of the same animal in the tray clear.
 ## - The tray has 5 slots (6 if the player bought the 6th slot). If it is still
 ##   full after matches clear, the "Out of space" pop-up offers a way out.
-## - ONE powerup per level (per attempt): Rewind (puts the last 3 tiles back),
+## - ONE powerup per level (per attempt): Rewind (the last 3 tiles put in the
+##   tray go back to their places on the board, freeing 3 slots),
 ##   God tile, or +1 Slot (up to 6). Watch a short ad to use it, or it's free
 ##   for ad-free players. It can be used during play or from the pop-up.
 ## - God tile: pick any animal still on the board, confirm twice, and its most
@@ -19,7 +20,6 @@ extends Control
 ## - Dev mode: unlimited powerups, no ads, "Win this level" in the pause menu.
 ## - Levels 100–108: a gold letter is buried under a block and appears as you dig.
 
-const LIFT := 0.14          # how far each layer is drawn up-left, in grid units
 const FLY_TIME := 0.22
 const POP_TIME := 0.24
 const MAX_UNDO := 60        # undo snapshots kept (oldest dropped), so memory can't grow without limit
@@ -45,6 +45,9 @@ var _powerups_used := 0
 var _used_slot := false
 var _busy := false
 var _bounds := {}
+var _lift := 0.14           # how far each layer is drawn up-left (BoardGenerator.lift_for)
+var _taken_at := {}         # tile id -> when it went into the tray (for Rewind)
+var _seq := 0
 var _tray_w := -1.0
 var _lv := {}
 
@@ -88,6 +91,7 @@ func _release() -> void:
 	_undo.clear()
 	_hand.clear()
 	_rem.clear()
+	_taken_at.clear()
 	_cov = {}
 	_block = PackedInt32Array()
 	_tiles = []
@@ -179,6 +183,8 @@ func _start() -> void:
 	for t in _tiles:
 		pos.append(t["pos"])
 	_cov = BoardGenerator.cover_lists(pos)
+	_lift = BoardGenerator.lift_for(pos)  # drawing and covering must use the same value
+	_taken_at.clear()
 	_rem.clear()
 	for t in _tiles:
 		_rem[t["id"]] = true
@@ -273,14 +279,14 @@ func _layout_board() -> void:
 	if _bounds.is_empty():
 		return
 	var b := _bounds
-	var lift_w: float = b["zmax"] * LIFT
+	var lift_w: float = b["zmax"] * _lift
 	var avail := _board.size
 	var u := minf((avail.x - 8.0) / (b["w"] + lift_w), (avail.y - 16.0) / (b["h"] + lift_w + 0.3))
 	u = clampf(u, 8.0, 64.0)
 	var total := Vector2(b["w"] + lift_w, b["h"] + lift_w) * u
 	var off := (avail - total) / 2.0
 	var place := func(p: Vector3i) -> Vector2:
-		var shift: float = (b["zmax"] - p.z) * LIFT
+		var shift: float = (b["zmax"] - p.z) * _lift
 		return off + Vector2(p.x - b["x0"] + shift, p.y - b["y0"] + shift) * u
 	for pair in _inlay:
 		pair[0].position = place.call(pair[1]) + Vector2(u * 0.15, u * 0.15)
@@ -357,6 +363,8 @@ func _take(id: int) -> void:
 	_undo.append({"rem": _rem.duplicate(), "hand": _hand.duplicate()})
 	if _undo.size() > MAX_UNDO:
 		_undo.pop_front()
+	_taken_at[id] = _seq
+	_seq += 1
 
 	var node: TileView = _nodes[id]
 	var from := Rect2(node.global_position, node.size)
@@ -474,7 +482,7 @@ func _lost() -> void:
 	var o := Overlay.make("Out of space", "Your tray is full. How do you want to carry on?")
 	var free := _powerup_free()
 	if _powerup_left():
-		if not _undo.is_empty():
+		if not _hand.is_empty():
 			o.add_button(("↶ Rewind %d tiles" if free else "▶ Watch an ad: Rewind %d tiles") % REWIND_TILES, func():
 				o.close()
 				_rewind_pressed(), true)
@@ -551,18 +559,21 @@ func _use_powerup(what: String, apply: Callable) -> void:
 
 
 func _can_rewind() -> bool:
-	return not _undo.is_empty() and (_ngp or _powerup_left())
+	if _ngp:
+		return not _undo.is_empty()
+	return not _hand.is_empty() and _powerup_left()
 
 
 ## The Rewind button. New Game+: a free Undo of one move, as often as you like.
-## Otherwise: this level's powerup, putting the last 3 tiles back.
+## Otherwise: this level's powerup, putting the last 3 tray tiles back.
 func _rewind_pressed() -> void:
-	if _busy or _undo.is_empty():
+	if _busy:
 		return
 	if _ngp:
 		_undo_one()
 	else:
-		_use_powerup("Rewind %d tiles" % REWIND_TILES, _rewind)
+		if not _hand.is_empty():
+			_use_powerup("Rewind %d tiles" % REWIND_TILES, _rewind)
 
 
 func _undo_one() -> void:
@@ -572,16 +583,25 @@ func _undo_one() -> void:
 	_show_toast("Last move undone")
 
 
-## Puts the last few tiles back where they were (matches made meanwhile undone too).
+## Takes the last 3 tiles that went into the tray (still there) and puts each
+## back in its own place on the board. Always frees up to 3 slots; matches
+## already made stay made.
 func _rewind() -> void:
-	if _undo.is_empty():
+	if _hand.is_empty():
 		return
-	var s: Dictionary = {}
-	var k := 0
-	while k < REWIND_TILES and not _undo.is_empty():
-		s = _undo.pop_back()
-		k += 1
-	_restore(s)
+	var ids: Array = _hand.duplicate()
+	ids.sort_custom(func(a, b): return _taken_at.get(a, -1) > _taken_at.get(b, -1))
+	ids = ids.slice(0, REWIND_TILES)
+	for id in ids:
+		_hand.erase(id)
+		_rem[id] = true
+	_undo.clear()  # older snapshots no longer match the board
+	_busy = false
+	Sfx.play("boost")
+	_rebuild_board()
+	_render_tray()
+	_update_hud()
+	var k := ids.size()
 	_show_toast("%d tiles back on the board" % k if k != 1 else "1 tile back on the board")
 
 
@@ -623,7 +643,7 @@ func _update_hud() -> void:
 		_rewind_btn.disabled = _undo.is_empty()
 	else:
 		_rewind_btn.text = "↶ Rewind" if mark == "" else "▶ Rewind"
-		_rewind_btn.disabled = _undo.is_empty() or not left
+		_rewind_btn.disabled = _hand.is_empty() or not left
 	_god_btn.text = mark + "God tile"
 	_god_btn.disabled = not left or _rem.is_empty()
 	var full := _cap >= MAX_SLOTS

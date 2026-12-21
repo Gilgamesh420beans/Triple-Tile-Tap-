@@ -8,8 +8,23 @@ class_name BoardGenerator
 const HAND_CAPACITY := 5
 
 
+## Each layer is drawn shifted up-left by this many grid units (times the tile
+## size), so the layers underneath peek out. Boards with many layers use a
+## smaller shift so the stack doesn't drift too far across the screen.
+const LIFT_MAX := 0.14
+const LIFT_MIN := 0.07
+
+
+static func lift_for(pos: Array) -> float:
+	var zmax := 0
+	for p in pos:
+		zmax = maxi(zmax, p.z)
+	return clampf(1.0 / maxf(zmax, 1.0), LIFT_MIN, LIFT_MAX)
+
+
 ## For every tile: which tiles sit on top of it ("above") and which it sits on ("below").
 static func cover_lists(pos: Array) -> Dictionary:
+	var lift := lift_for(pos)
 	var n := pos.size()
 	var above: Array = []
 	var below: Array = []
@@ -18,14 +33,23 @@ static func cover_lists(pos: Array) -> Dictionary:
 		below.append([])
 	for i in n:
 		for j in n:
-			if i != j and covers(pos[j], pos[i]):
+			if i != j and covers(pos[j], pos[i], lift):
 				above[i].append(j)
 				below[j].append(i)
 	return {"above": above, "below": below}
 
 
-static func covers(top: Vector3i, under: Vector3i) -> bool:
-	return top.z > under.z and absi(top.x - under.x) < 2 and absi(top.y - under.y) < 2
+## A tile is covered by a tile in a higher layer that overlaps it ON SCREEN.
+## Tiles are 2 grid units wide and tall, and each layer is drawn `lift` units
+## further up-left, so this uses where the tiles are drawn, not just the grid:
+## what looks covered is covered, and what looks free is free.
+static func covers(top: Vector3i, under: Vector3i, lift := LIFT_MAX) -> bool:
+	var dz := top.z - under.z
+	if dz <= 0:
+		return false
+	var dx := float(top.x - under.x) - lift * dz
+	var dy := float(top.y - under.y) - lift * dz
+	return absf(dx) < 1.95 and absf(dy) < 1.95  # overlapping by more than a hair
 
 
 ## pos: tile positions. n_types: how many different animals. max_open: how many

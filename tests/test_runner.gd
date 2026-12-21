@@ -108,20 +108,26 @@ func _run() -> void:
 	await get_tree().process_frame
 	print("Second powerup refused: %s, buttons off: %s" % [_overlay(main, "Advert") == null, g._rewind_btn.disabled and g._god_btn.disabled and g._slot_btn.disabled])
 
-	# Rewind as the powerup: puts the last 3 tiles back
+	# Rewind as the powerup: the last 3 tiles in the tray go back on the board
 	main.start_level(301)
 	await get_tree().process_frame
 	g = main._current
-	var start_n: int = g._rem.size()
 	for i in 4:
 		g._on_tile_tapped(_free_tiles(g)[0])
 		await get_tree().create_timer(0.6).timeout
+	var hand_before: int = g._hand.size()
+	var board_before: int = g._rem.size()
+	var newest: int = g._hand[0]
+	for h in g._hand:
+		if g._taken_at[h] > g._taken_at[newest]:
+			newest = h
 	g._rewind_pressed()
 	await get_tree().process_frame
 	await get_tree().create_timer(3.3).timeout
 	_press(main, "Advert", "Collect reward")
 	await get_tree().process_frame
-	print("Rewind: board %d after 4 taps and a rewind (expect %d)" % [g._rem.size(), start_n - 1])
+	var back := mini(3, hand_before)
+	print("Rewind: tray %d -> %d (expect %d), board %d -> %d (expect %d), newest tile back: %s" % [hand_before, g._hand.size(), hand_before - back, board_before, g._rem.size(), board_before + back, g._rem.has(newest)])
 
 	# Out of space: fill the tray, then buy the 6th slot from the pop-up (test purchase)
 	main.start_level(400)
@@ -253,7 +259,7 @@ func _autoplay(game: Control) -> String:
 				if title == "Out of space":
 					c.close()
 					# use the level's one powerup without the ad
-					if game._powerup_left() and not game._undo.is_empty():
+					if game._powerup_left() and not game._hand.is_empty():
 						game._powerups_used += 1
 						game._rewind()
 					else:
