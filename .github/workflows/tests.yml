@@ -1,0 +1,36 @@
+# Runs the game's automated test on every push.
+# It downloads Godot, imports the project, then runs res://tests/test.tscn,
+# which generates all 1000 levels and plays through the main game flows.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GODOT_VERSION: "4.8-stable"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Godot
+        run: |
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}_linux.x86_64" godot
+          chmod +x godot
+          ./godot --version
+
+      - name: Import project
+        run: timeout 300 ./godot --headless --import --path . || true
+
+      - name: Run tests
+        run: |
+          timeout 900 ./godot --headless --path . res://tests/test.tscn 2>&1 | tee test.log
+          grep -q "failures: 0" test.log
+          grep -q "pop-ups, certificate, credits and level select opened" test.log
+          ! grep -q "SCRIPT ERROR" test.log
