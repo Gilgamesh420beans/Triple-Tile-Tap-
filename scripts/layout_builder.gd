@@ -2,15 +2,23 @@ class_name LayoutBuilder
 ## Turns a silhouette into a stack of tile layers.
 ##
 ## Grid convention (same as the Unity TileModel.gridPos): a tile is 2 units wide/tall.
-## Tiles in one layer never overlap. A tile is covered by any tile in a higher layer
-## within ±1 unit in x and y.
-
+## Tiles in one layer never overlap.
+##
+## Every layer sits on the one below in one of exactly two ways:
+##  DIRECT    - on the same grid spots: each tile hides the tile under it
+##              (only a thin edge of the lower tile shows below it)
+##  STAGGERED - shifted by exactly half a tile right and down: each tile
+##              sits across the corners of up to four tiles below
+## So any two overlapping tiles are either exactly on top of each other or
+## exactly half a tile apart both ways; nothing overlaps by odd amounts.
+## (tests/test_runner.gd checks this for all 1000 levels.)
+##
 ## How each new layer is made from the one below:
-##  half   - shifted by half a tile, sitting across the gaps (classic pyramid)
-##  erode  - directly on top of the inner tiles (hides them completely)
-##  rim    - directly on top of the edge tiles (builds walls)
-##  copy   - directly on top of every tile (a full second storey)
-##  scatter- shifted by half a tile, only some places filled
+##  half    - STAGGERED, across the gaps (classic pyramid)
+##  erode   - DIRECT, on the inner tiles (hides them completely)
+##  rim     - DIRECT, on the edge tiles (builds walls)
+##  copy    - DIRECT, on every tile (a full second storey)
+##  scatter - STAGGERED, only some places filled
 const STYLES := {
 	"Pyramid": ["half"],
 	"Stacked": ["erode"],

@@ -45,7 +45,7 @@ var _powerups_used := 0
 var _used_slot := false
 var _busy := false
 var _bounds := {}
-var _lift := 0.14           # how far each layer is drawn up-left (BoardGenerator.lift_for)
+var _lift := 0.12           # how far each layer is drawn higher (BoardGenerator.lift_for)
 var _taken_at := {}         # tile id -> when it went into the tray (for Rewind)
 var _seq := 0
 var _tray_w := -1.0
@@ -279,15 +279,15 @@ func _layout_board() -> void:
 	if _bounds.is_empty():
 		return
 	var b := _bounds
-	var lift_w: float = b["zmax"] * _lift
+	var lift_h: float = b["zmax"] * _lift  # layers are lifted straight up only
 	var avail := _board.size
-	var u := minf((avail.x - 8.0) / (b["w"] + lift_w), (avail.y - 16.0) / (b["h"] + lift_w + 0.3))
+	var u := minf((avail.x - 8.0) / b["w"], (avail.y - 16.0) / (b["h"] + lift_h + 0.3))
 	u = clampf(u, 8.0, 64.0)
-	var total := Vector2(b["w"] + lift_w, b["h"] + lift_w) * u
+	var total := Vector2(b["w"], b["h"] + lift_h) * u
 	var off := (avail - total) / 2.0
 	var place := func(p: Vector3i) -> Vector2:
 		var shift: float = (b["zmax"] - p.z) * _lift
-		return off + Vector2(p.x - b["x0"] + shift, p.y - b["y0"] + shift) * u
+		return off + Vector2(p.x - b["x0"], p.y - b["y0"] + shift) * u
 	for pair in _inlay:
 		pair[0].position = place.call(pair[1]) + Vector2(u * 0.15, u * 0.15)
 		pair[0].size = Vector2(2.0 * u - 2.0 - u * 0.3, 2.0 * u - 2.0 - u * 0.3)

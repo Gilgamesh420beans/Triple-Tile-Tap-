@@ -8,11 +8,16 @@ class_name BoardGenerator
 const HAND_CAPACITY := 5
 
 
-## Each layer is drawn shifted up-left by this many grid units (times the tile
-## size), so the layers underneath peek out. Boards with many layers use a
-## smaller shift so the stack doesn't drift too far across the screen.
-const LIFT_MAX := 0.14
-const LIFT_MIN := 0.07
+## Each layer is drawn this far (in grid units) higher on screen than the one
+## below, so a thin edge of the tile underneath shows. Only upwards: tiles side
+## by side never overlap. Deep boards use a smaller step.
+const LIFT_MAX := 0.12
+const LIFT_MIN := 0.06
+## Height of a tile's bottom edge ("lip"), in grid units (TileView draws it at
+## 8% of the tile's height). A tile overlapping only another's lip doesn't cover it.
+const LIP := 0.16
+## A tile must overlap another's face by more than this to cover it.
+const MIN_OVERLAP := 0.1
 
 
 static func lift_for(pos: Array) -> float:
@@ -39,17 +44,16 @@ static func cover_lists(pos: Array) -> Dictionary:
 	return {"above": above, "below": below}
 
 
-## A tile is covered by a tile in a higher layer that overlaps it ON SCREEN.
-## Tiles are 2 grid units wide and tall, and each layer is drawn `lift` units
-## further up-left, so this uses where the tiles are drawn, not just the grid:
-## what looks covered is covered, and what looks free is free.
+## A tile is covered by a tile in a higher layer that overlaps its face ON
+## SCREEN. Tiles are 2 grid units wide and tall. Sideways that's simply the
+## grid; up and down, each layer is drawn `lift` higher, so this uses the drawn
+## position: what looks covered is covered, and what looks free is free.
 static func covers(top: Vector3i, under: Vector3i, lift := LIFT_MAX) -> bool:
 	var dz := top.z - under.z
-	if dz <= 0:
+	if dz <= 0 or absi(top.x - under.x) >= 2:
 		return false
-	var dx := float(top.x - under.x) - lift * dz
-	var dy := float(top.y - under.y) - lift * dz
-	return absf(dx) < 1.95 and absf(dy) < 1.95  # overlapping by more than a hair
+	var dy := float(top.y - under.y) - lift * dz  # where `top` is drawn, relative to `under`
+	return dy > -2.0 and dy < 2.0 - LIP - MIN_OVERLAP
 
 
 ## pos: tile positions. n_types: how many different animals. max_open: how many

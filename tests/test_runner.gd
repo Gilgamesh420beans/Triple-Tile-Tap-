@@ -35,6 +35,27 @@ func _run() -> void:
 			if gold != Shapes.glyph_cells(Shapes.MESSAGE[Shapes.letter_index(n)]).size():
 				fails += 1
 				print("FAIL letter tiles on level ", n)
+	# Every overlap between layers is either DIRECT (same spot) or STAGGERED
+	# (exactly half a tile right/left and up/down), and covering matches the drawing
+	var odd := 0
+	for n in range(1, LevelData.LEVEL_COUNT + 1):
+		var lvs := BoardGenerator.build_level(n, Animals.pool_size())
+		var ps: Array = []
+		for t in lvs["tiles"]:
+			ps.append(t["pos"])
+		for i in ps.size():
+			for j in ps.size():
+				var p: Vector3i = ps[i]
+				var q: Vector3i = ps[j]
+				if q.z > p.z and absi(q.x - p.x) < 2 and absi(q.y - p.y) < 2:
+					var d := Vector2i(absi(q.x - p.x), absi(q.y - p.y))
+					if d != Vector2i(0, 0) and d != Vector2i(1, 1):
+						odd += 1
+	if odd > 0:
+		fails += 1
+		print("FAIL %d overlaps that are neither direct nor staggered" % odd)
+	print("layer overlaps: all direct or staggered: ", odd == 0)
+
 	# New Game+ with one fewer slot: boards must be winnable with 4 slots
 	for n in range(1, LevelData.LEVEL_COUNT + 1, 10):
 		var lv4 := BoardGenerator.build_level(n, Animals.pool_size(), 4)

@@ -76,7 +76,10 @@ static func plan(n: int) -> Dictionary:
 	var info: Array = Shapes.INFO[shape]
 	var styles := LayoutBuilder.style_names()
 	var style: String = "Pyramid" if n <= 3 else styles[rng.randi() % styles.size()]
-	var hex: bool = info[3] == "hex" or (info[3] == "any" and rng.randf() < 0.3)
+	var _grid_roll := rng.randf()  # kept so every level's other choices stay the same
+	# no honeycomb (offset-row) grids: their half-overlaps between layers were
+	# neither directly on top nor a clean half-tile stagger
+	var hex := false
 	var rot := 0 if info[4] else rng.randi() % 4
 	var flip := rng.randf() < 0.5
 	return {"shape": shape, "style": style, "hex": hex, "rot": rot, "flip": flip, "seed": rng.randi(),
