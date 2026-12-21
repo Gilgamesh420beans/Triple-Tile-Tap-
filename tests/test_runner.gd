@@ -55,6 +55,17 @@ func _run() -> void:
 		fails += 1
 		print("FAIL %d overlaps that are neither direct nor staggered" % odd)
 	print("layer overlaps: all direct or staggered: ", odd == 0)
+	# covering: stacked and staggered count; side by side and corner-only touches don't
+	var cv := [
+		BoardGenerator.covers(Vector3i(0, 0, 1), Vector3i(0, 0, 0), 0.12),
+		BoardGenerator.covers(Vector3i(1, 1, 1), Vector3i(0, 0, 0), 0.12),
+		not BoardGenerator.covers(Vector3i(2, 0, 1), Vector3i(0, 0, 0), 0.12),
+		not BoardGenerator.covers(Vector3i(1, -1, 1), Vector3i(0, 0, 0), 0.95),
+	]
+	if cv.has(false):
+		fails += 1
+		print("FAIL covering rules ", cv)
+	print("covering rules (stacked, staggered, side by side, corners only): ", cv)
 
 	# New Game+ with one fewer slot: boards must be winnable with 4 slots
 	for n in range(1, LevelData.LEVEL_COUNT + 1, 10):

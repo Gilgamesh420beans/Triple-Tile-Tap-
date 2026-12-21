@@ -16,8 +16,12 @@ const LIFT_MIN := 0.06
 ## Height of a tile's bottom edge ("lip"), in grid units (TileView draws it at
 ## 8% of the tile's height). A tile overlapping only another's lip doesn't cover it.
 const LIP := 0.16
-## A tile must overlap another's face by more than this to cover it.
-const MIN_OVERLAP := 0.1
+## Tiles have rounded corners with this radius (TileView: 18% of the width).
+## The corners are see-through, so they never count as overlapping.
+const CORNER := 0.36
+## A tile must overlap another's face by more than this area (in grid units²,
+## about 14 x 14 px on a phone) to cover it; thinner slivers don't count.
+const MIN_AREA := 0.04
 
 
 static func lift_for(pos: Array) -> float:
@@ -36,24 +40,63 @@ static func cover_lists(pos: Array) -> Dictionary:
 	for i in n:
 		above.append([])
 		below.append([])
+	# covering depends only on how far apart two tiles are, so each distance
+	# is worked out once per board
+	var memo := {}
 	for i in n:
+		var u: Vector3i = pos[i]
 		for j in n:
-			if i != j and covers(pos[j], pos[i], lift):
+			var t: Vector3i = pos[j]
+			if t.z <= u.z or absi(t.x - u.x) >= 2 or absi(t.y - u.y) > 3 + int(lift * (t.z - u.z)):
+				continue
+			var d := t - u
+			if not memo.has(d):
+				memo[d] = covers(t, u, lift)
+			if memo[d]:
 				above[i].append(j)
 				below[j].append(i)
 	return {"above": above, "below": below}
 
 
 ## A tile is covered by a tile in a higher layer that overlaps its face ON
-## SCREEN. Tiles are 2 grid units wide and tall. Sideways that's simply the
-## grid; up and down, each layer is drawn `lift` higher, so this uses the drawn
-## position: what looks covered is covered, and what looks free is free.
+## SCREEN. Tiles are 2 grid units wide and tall with rounded corners. Sideways
+## that's simply the grid; up and down, each layer is drawn `lift` higher. So
+## this uses the drawn shapes: what looks covered is covered, what looks free
+## is free, and only the see-through rounded corners touching doesn't count.
 static func covers(top: Vector3i, under: Vector3i, lift := LIFT_MAX) -> bool:
 	var dz := top.z - under.z
 	if dz <= 0 or absi(top.x - under.x) >= 2:
 		return false
-	var dy := float(top.y - under.y) - lift * dz  # where `top` is drawn, relative to `under`
-	return dy > -2.0 and dy < 2.0 - LIP - MIN_OVERLAP
+	# `top` drawn relative to `under`: its whole tile [dx, dx+2] x [dy, dy+2]
+	# against `under`'s face [0, 2] x [0, 2 - LIP] (its bottom edge doesn't count)
+	var dx := float(top.x - under.x)
+	var dy := float(top.y - under.y) - lift * dz
+	var x0 := maxf(dx, 0.0)
+	var x1 := minf(dx + 2.0, 2.0)
+	var y0 := maxf(dy, 0.0)
+	var y1 := minf(dy + 2.0, 2.0 - LIP)
+	if x1 <= x0 or y1 <= y0:
+		return false
+	if x1 - x0 >= 1.0 and y1 - y0 >= 1.0:
+		return true  # a big overlap always reaches well past the corners
+	# thin overlap: measure how much of it is inside both rounded shapes
+	const N := 12
+	var hits := 0
+	for i in N:
+		var px := x0 + (i + 0.5) * (x1 - x0) / N
+		for j in N:
+			var py := y0 + (j + 0.5) * (y1 - y0) / N
+			if _in_rounded(px, py, 0.0, 0.0, 2.0, 2.0 - LIP) and _in_rounded(px, py, dx, dy, dx + 2.0, dy + 2.0):
+				hits += 1
+	return hits * (x1 - x0) * (y1 - y0) / (N * N) > MIN_AREA
+
+
+static func _in_rounded(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> bool:
+	if px < ax or px > bx or py < ay or py > by:
+		return false
+	var cx := clampf(px, ax + CORNER, bx - CORNER)
+	var cy := clampf(py, ay + CORNER, by - CORNER)
+	return (px - cx) * (px - cx) + (py - cy) * (py - cy) <= CORNER * CORNER
 
 
 ## pos: tile positions. n_types: how many different animals. max_open: how many

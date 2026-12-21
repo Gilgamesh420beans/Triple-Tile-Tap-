@@ -74,6 +74,15 @@ func _flat(c: Color, r: float, border := Color.TRANSPARENT, bw := 2) -> StyleBox
 	return s
 
 
+## Taps on the see-through rounded corners go to whatever is underneath.
+func _has_point(point: Vector2) -> bool:
+	var r := size.x * 0.18
+	if point.x < 0.0 or point.y < 0.0 or point.x > size.x or point.y > size.y:
+		return false
+	var c := Vector2(clampf(point.x, r, size.x - r), clampf(point.y, r, size.y - r))
+	return point.distance_squared_to(c) <= r * r
+
+
 func _gui_input(event: InputEvent) -> void:
 	# Touches arrive as mouse events (Godot's "emulate mouse from touch" is on by default).
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
