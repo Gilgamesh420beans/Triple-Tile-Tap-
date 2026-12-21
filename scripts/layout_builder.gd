@@ -19,6 +19,9 @@ class_name LayoutBuilder
 ##  rim     - DIRECT, on the edge tiles (builds walls)
 ##  copy    - DIRECT, on every tile (a full second storey)
 ##  scatter - STAGGERED, only some places filled
+##  peak    - STAGGERED, only where all four tiles below exist: a true pyramid
+##            that narrows to one tile (or a short ridge) on top. Summit boards
+##            start with very few tiles free and the order you free them matters.
 const STYLES := {
 	"Pyramid": ["half"],
 	"Stacked": ["erode"],
@@ -27,38 +30,136 @@ const STYLES := {
 	"Walls": ["rim", "half", "rim", "erode"],
 	"Scattered": ["scatter", "half", "scatter"],
 	"Layer cake": ["copy", "erode", "half"],
+	"Summit": ["peak"],
 }
 
 
+## Styles dealt at random (Summit is chosen by difficulty in LevelData.plan).
 static func style_names() -> Array:
-	return STYLES.keys()
+	var out: Array = STYLES.keys()
+	out.erase("Summit")
+	return out
 
 
 ## Returns Array[Vector3i].
 ## Uses the biggest grid whose silhouette leaves room for layers on top (sharper shapes),
 ## stacks layers in the chosen style, then adds whole extra storeys of the silhouette
 ## if a thin shape (spiral, lattice, paw...) still needs more tiles.
-static func build(shape: String, style: String, hex: bool, rot: int, flip: bool, target: int, rng: RandomNumberGenerator, flat := 0.6) -> Array:
+## roof: cap the board with a pyramid (off for the tutorial levels).
+static func build(shape: String, style: String, hex: bool, rot: int, flip: bool, target: int, rng: RandomNumberGenerator, flat := 0.6, roof := true) -> Array:
 	var info: Array = Shapes.INFO[shape]
 	var aspect: float = info[1]
 	if rot % 2 == 1:
 		aspect = 1.0 / aspect
+	if style == "Summit":
+		var sm := _summit(shape, aspect, int(info[2]), rot, flip, target, rng)
+		if not sm.is_empty():
+			return sm
+		style = "Pyramid"  # thin shapes (spiral, lattice...) can't form a summit
 	var chosen: Array = []
 	for w in range(int(info[2]), 9):
 		var h := clampi(int(round(w * aspect)), 3, 11)
 		var b := _base(shape, w, h, hex, rot, flip)
 		if chosen.is_empty() or b.size() <= maxf(target * flat, 12.0):
 			chosen = b
-	var layers := _stack(chosen, style, hex, target, rng)
+	var fill := 0.8 if roof else 1.0  # leave room for the roof's tiles
+	var layers := _stack(chosen, style, hex, int(target * fill), rng)
 	var storeys := 0
-	while _count(layers) < target and storeys < 8:
+	while _count(layers) < target * fill and storeys < 8:
 		storeys += 1
 		layers.append(chosen.duplicate())
-		if _count(layers) < target:
+		if _count(layers) < target * fill:
 			var cap_layer := _next(chosen, "half", hex, rng)
 			if cap_layer.size() >= 3:
 				layers.append(cap_layer)
-	return _trim(layers, target, rng)
+	# a roof: pyramid layers on top until it comes to a point, so only a few
+	# tiles are free at the start. Extra tiles are then taken off the bottom.
+	while roof:
+		var top := _next(layers[-1], "peak", hex, rng)
+		if top.is_empty():
+			break
+		layers.append(top)
+	return _trim(layers, target, rng, roof)
+
+
+## A pyramid built all the way to its top. Below the top, every tile has a
+## tile resting on it, so at the start only the top tile (or a short ridge, or
+## one per peak) is free, and the order you open it up matters a lot.
+## Tries silhouettes of different sizes and keeps the one whose pyramid is
+## closest to the target size; any extra tiles come off the bottom corners.
+static func _summit(shape: String, aspect: float, min_w: int, rot: int, flip: bool, target: int, rng: RandomNumberGenerator) -> Array:
+	var best: Array = []
+	var best_d := 1 << 30
+	for w in range(min_w, 14):
+		for dh in [-2, -1, 0, 1, 2]:
+			var h := clampi(int(round(w * aspect)) + dh, 3, 16)
+			var layers := _pyramid(_base(shape, w, h, false, rot, flip), rng)
+			var c := _count(layers)
+			if layers.size() < 4 or c < target or c > target * 1.5 or not _fits_phone(layers[0]):
+				continue
+			# a small top matters most (ideally one tile), then a close size
+			var d: int = layers[-1].size() * 12 + (c - target)
+			if d < best_d:
+				best_d = d
+				best = layers
+	if best.is_empty():
+		return []
+	# take extra tiles off the bottom layer, those with the fewest tiles on them first
+	var total := _count(best)
+	var goal := mini(target, int(total / 3) * 3)
+	var base: Array = best[0].duplicate()
+	var load := {}
+	for p in base:
+		var k := 0
+		for q in best[1]:
+			if absi(q.x - p.x) < 2 and absi(q.y - p.y) < 2:
+				k += 1
+		load[p] = k + rng.randf() * 0.5
+	base.sort_custom(func(a, b): return load[a] < load[b])
+	best[0] = base.slice(mini(total - goal, base.size() / 2))
+	var out: Array = []
+	for z in best.size():
+		for p in best[z]:
+			out.append(Vector3i(p.x, p.y, z))
+	while out.size() % 3 != 0 or out.size() > goal:
+		out.remove_at(0)
+	return out
+
+
+## At most 10 tiles across and 13 down, so tiles stay a good size on a phone.
+static func _fits_phone(base: Array) -> bool:
+	if base.is_empty():
+		return false
+	var x0 := 1 << 20
+	var x1 := -x0
+	var y0 := x0
+	var y1 := -x0
+	for p in base:
+		x0 = mini(x0, p.x)
+		x1 = maxi(x1, p.x)
+		y0 = mini(y0, p.y)
+		y1 = maxi(y1, p.y)
+	return (x1 - x0) / 2 + 1 <= 10 and (y1 - y0) / 2 + 1 <= 13
+
+
+## Peak layers to the top, then every tile below the top that nothing rests on
+## is removed (it holds nothing up, and would be free from the start).
+static func _pyramid(base: Array, rng: RandomNumberGenerator) -> Array:
+	var layers: Array = [base]
+	while true:
+		var nxt := _next(layers[-1], "peak", false, rng)
+		if nxt.is_empty():
+			break
+		layers.append(nxt)
+	for z in range(layers.size() - 2, -1, -1):
+		var keep: Array = []
+		for p in layers[z]:
+			for q in layers[z + 1]:
+				if absi(q.x - p.x) < 2 and absi(q.y - p.y) < 2:
+					keep.append(p)
+					break
+		layers[z] = keep
+	return layers
 
 
 static func _base(shape: String, w: int, h: int, hex: bool, rot: int, flip: bool) -> Array:
@@ -109,6 +210,13 @@ static func _stack(base: Array, style: String, hex: bool, target: int, rng: Rand
 static func _next(prev: Array, op: String, hex: bool, rng: RandomNumberGenerator) -> Array:
 	var out: Array = []
 	match op:
+		"peak":
+			var have := {}
+			for p in prev:
+				have[p] = true
+			for p in prev:
+				if have.has(p + Vector2i(2, 0)) and have.has(p + Vector2i(0, 2)) and have.has(p + Vector2i(2, 2)):
+					out.append(p + Vector2i(1, 1))
 		"half", "scatter":
 			var seen := {}
 			for p in prev:
@@ -144,29 +252,51 @@ static func _count(layers: Array) -> int:
 	return n
 
 
-## Flatten to Vector3i and remove tiles from the top layers until the count is right.
-static func _trim(layers: Array, target: int, rng: RandomNumberGenerator) -> Array:
+## Flatten to Vector3i, removing tiles until the count is right. Tiles come off
+## the BOTTOM: first the ones with nothing resting on them (bare edges), so the
+## roof stays whole and fewer tiles are free at the start.
+## from_bottom false: take tiles off the top layers instead (letter levels,
+## whose bottom layer is the hidden letter, and boards without a roof).
+static func _trim(layers: Array, target: int, rng: RandomNumberGenerator, from_bottom := true) -> Array:
 	var total := _count(layers)
 	var goal := mini(target, int(total / 3) * 3)
 	var excess := total - goal
-	var z := layers.size() - 1
-	while excess > 0 and z >= 0:
+	if not from_bottom:
+		var zt := layers.size() - 1
+		while excess > 0 and zt >= 0:
+			var l: Array = layers[zt].duplicate()
+			for i in range(l.size() - 1, 0, -1):
+				var j := rng.randi() % (i + 1)
+				var t = l[i]
+				l[i] = l[j]
+				l[j] = t
+			var take := mini(excess, l.size() if zt > 0 else excess)
+			layers[zt] = l.slice(take)
+			excess -= take
+			zt -= 1
+	var z := 0
+	while excess > 0 and z < layers.size():
 		var l: Array = layers[z].duplicate()
-		# shuffle with the level's own random generator so levels stay the same
-		for i in range(l.size() - 1, 0, -1):
-			var j := rng.randi() % (i + 1)
-			var t = l[i]
-			l[i] = l[j]
-			l[j] = t
-		var take := mini(excess, l.size() if z > 0 else excess)
-		l = l.slice(take)
-		layers[z] = l
+		var load := {}
+		for p in l:
+			var k := 0.0
+			if z + 1 < layers.size():
+				for q in layers[z + 1]:
+					if absi(q.x - p.x) < 2 and absi(q.y - p.y) < 2:
+						k += 1.0
+			load[p] = k + rng.randf() * 0.5  # the level's own random generator
+		l.sort_custom(func(a, b): return load[a] < load[b])
+		# leave at least half of each layer, so the shape stays recognisable
+		var take := mini(excess, l.size() / 2)
+		layers[z] = l.slice(take)
 		excess -= take
-		z -= 1
+		z += 1
 	var out: Array = []
 	for zz in layers.size():
 		for p in layers[zz]:
 			out.append(Vector3i(p.x, p.y, zz))
+	while out.size() % 3 != 0 or out.size() > goal:
+		out.remove_at(0)
 	return out
 
 
@@ -194,5 +324,5 @@ static func build_letter(ch: String, target: int, rng: RandomNumberGenerator) ->
 			for i in 5:
 				crown.append(Vector2i(i * 2 + 2, j * 2 + 2))
 		layers.append(crown)
-	var tiles := _trim(layers, target, rng)
+	var tiles := _trim(layers, target, rng, false)
 	return {"tiles": tiles, "letter_count": letter.size()}

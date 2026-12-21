@@ -14,7 +14,8 @@ var gold := false:  # part of a hidden letter (levels 100–108)
 var covered := false:
 	set(v):
 		covered = v
-		modulate = Color(0.6, 0.6, 0.58) if v else Color.WHITE
+		# blocked tiles are clearly darker than free ones
+		modulate = Color(0.5, 0.5, 0.49) if v else Color.WHITE
 
 var _icon: TextureRect
 
@@ -54,8 +55,10 @@ func _lip() -> float:
 func _draw() -> void:
 	var lip := _lip()
 	var r := size.x * 0.18
-	# soft shadow, wooden edge, then the face
-	draw_style_box(_flat(Color(0.16, 0.12, 0.04, 0.22), r), Rect2(Vector2(0, lip + 2), size - Vector2(0, lip)))
+	# shadow cast down-right onto whatever is underneath (makes overlaps obvious),
+	# then the wooden edge, then the face
+	var sh := Vector2(size.x * 0.06, lip + size.y * 0.05)
+	draw_style_box(_flat(Color(0.12, 0.08, 0.02, 0.32), r), Rect2(sh, size - Vector2(0, lip)))
 	draw_style_box(_flat(Color("c48a00") if gold else UI.TILE_EDGE, r), Rect2(Vector2(0, lip), size - Vector2(0, lip)))
 	if gold:
 		draw_style_box(_flat(Color("ffe9a8"), r, Color("e0a800"), 4), Rect2(Vector2.ZERO, size - Vector2(0, lip)))

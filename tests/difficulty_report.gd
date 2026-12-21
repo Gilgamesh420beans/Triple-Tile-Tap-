@@ -27,10 +27,13 @@ func _init() -> void:
 			zmax = maxi(zmax, t["pos"].z)
 		print("%5d | %-6s | %5d | %6d | %18.1f | %d" % [n, lv["cfg"]["tier"], lv["tiles"].size(), zmax + 1, free_start / TRIES, wins])
 	# averages over every 5th level, in bands of 100
-	print("\nlevels    | avg layers | avg matchable at start | bot win rate")
+	print("\nlevels    | avg layers | avg tiles | free at start | random-player wins | bot win rate")
 	for band in 10:
 		var lay := 0.0
 		var fr := 0.0
+		var tl := 0.0
+		var fs := 0.0
+		var rr := 0.0
 		var w := 0
 		var c := 0
 		for n in range(band * 100 + 1, band * 100 + 101, 5):
@@ -41,9 +44,20 @@ func _init() -> void:
 					zmax = maxi(zmax, tt["pos"].z)
 				lay += zmax + 1
 				fr += _matchable_at_start(lv["tiles"])
+				tl += lv["tiles"].size()
+				var pos: Array = []
+				var types := PackedInt32Array()
+				for tt in lv["tiles"]:
+					pos.append(tt["pos"])
+					types.append(tt["type"])
+				var cov := BoardGenerator.cover_lists(pos)
+				for i in pos.size():
+					if cov["above"][i].is_empty():
+						fs += 1
+				rr += BoardGenerator.win_rate(cov, types, CAP, 20)
 				w += 1 if _bot(lv["tiles"], CAP) else 0
 				c += 1
-		print("%4d-%-4d | %10.1f | %22.1f | %3d%%" % [band * 100 + 1, band * 100 + 100, lay / c, fr / c, 100 * w / c])
+		print("%4d-%-4d | %10.1f | %9.0f | %13.1f | %17d%% | %3d%%" % [band * 100 + 1, band * 100 + 100, lay / c, tl / c, fs / c, int(100 * rr / c), 100 * w / c])
 	quit(0)
 
 

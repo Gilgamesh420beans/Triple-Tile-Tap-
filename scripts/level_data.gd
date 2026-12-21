@@ -25,27 +25,33 @@ static func hardness(n: int) -> float:
 ## tiles: board size. types: different animals. open/spread: how far apart
 ## matching tiles are hidden from each other. flat: how much of the board is the
 ## bottom layer (lower = more layers stacked on top). free: at most this many
-## animals can be matched from the top layer before digging.
+## animals can be matched from the top layer before digging. tight: how many
+## winnable arrangements to compare, keeping the one with the fewest good
+## routes (0 = take the first). summit: chance of a Summit (pyramid) board.
 static func level_cfg(n: int) -> Dictionary:
 	if n <= 3:
 		var t := (n - 1) / 2.0
 		return {"tier": "Tutorial", "tiles": [18, 24, 30][n - 1], "types": 4 + n - 1, "open": 1 if n < 3 else 2,
-			"spread": lerpf(0.2, 0.4, t), "flat": 0.95, "free": 99}
+			"spread": lerpf(0.2, 0.4, t), "flat": 0.95, "free": 99, "tight": 0, "summit": 0.0}
 	if n <= 15:
 		var e := (n - 4) / 11.0
-		return {"tier": "Easy", "tiles": int(round(lerpf(39, 75, e) / 3.0)) * 3, "types": int(round(lerpf(6, 10, e))), "open": 2,
-			"spread": lerpf(0.5, 0.65, e), "flat": lerpf(0.75, 0.5, e), "free": 3 if n < 10 else 2}
+		return {"tier": "Easy", "tiles": int(round(lerpf(45, 84, e) / 3.0)) * 3, "types": int(round(lerpf(6, 11, e))), "open": 2,
+			"spread": lerpf(0.55, 0.7, e), "flat": lerpf(0.65, 0.42, e), "free": 2 if n < 10 else 1, "tight": 0,
+			"summit": 0.0 if n < 8 else 0.25}
 	# everything after the first 15 levels starts a fifth of the way up the
 	# difficulty scale, so even the gentlest Medium levels need some digging
 	var g := 0.2 + 0.8 * hardness(n)
+	var challenge := n % 25 == 0 or g >= 0.85
 	return {
-		"tier": "Medium" if g < 0.55 else "Hard",
-		"tiles": int(round(lerpf(78, 180, g) / 3.0)) * 3,
-		"types": int(round(lerpf(10, 20, g))),
-		"open": 2 if g < 0.35 else 3,
-		"spread": lerpf(0.65, 0.95, g),
-		"flat": lerpf(0.45, 0.26, g),
-		"free": 2 if g < 0.3 else (1 if g < 0.6 else 0),
+		"tier": "Challenge" if challenge and g >= 0.55 else ("Medium" if g < 0.55 else "Hard"),
+		"tiles": int(round(lerpf(90, 210, g) / 3.0)) * 3,
+		"types": int(round(lerpf(11, 22, g))),
+		"open": 2 if g < 0.3 else 3,
+		"spread": lerpf(0.7, 0.97, g),
+		"flat": lerpf(0.38, 0.22, g),
+		"free": 1 if g < 0.4 else 0,
+		"tight": 12 if challenge else (6 if g >= 0.55 else 2),
+		"summit": 1.0 if challenge else (0.6 if g >= 0.55 else 0.35),
 	}
 
 
@@ -76,6 +82,10 @@ static func plan(n: int) -> Dictionary:
 	var info: Array = Shapes.INFO[shape]
 	var styles := LayoutBuilder.style_names()
 	var style: String = "Pyramid" if n <= 3 else styles[rng.randi() % styles.size()]
+	# harder levels are often a Summit: a pyramid with only a few tiles free at
+	# the start, where the order you free tiles in really matters
+	if rng.randf() < level_cfg(n)["summit"]:
+		style = "Summit"
 	var _grid_roll := rng.randf()  # kept so every level's other choices stay the same
 	# no honeycomb (offset-row) grids: their half-overlaps between layers were
 	# neither directly on top nor a clean half-tile stagger

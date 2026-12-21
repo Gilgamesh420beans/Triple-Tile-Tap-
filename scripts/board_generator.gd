@@ -105,7 +105,9 @@ static func _in_rounded(px: float, py: float, ax: float, ay: float, bx: float, b
 ## more of them are buried). max_free: at most this many animals may be
 ## matchable straight away from the tiles uncovered at the start. cap: tray
 ## size the board must be solvable with.
-static func generate(pos: Array, n_types: int, max_open: int, spread: float, kinds_total: int, max_free := 99, cap := HAND_CAPACITY) -> PackedInt32Array:
+## tight: on harder levels, compare this many winnable arrangements and keep the
+## one an ordinary player wins least often (fewest good routes through it).
+static func generate(pos: Array, n_types: int, max_open: int, spread: float, kinds_total: int, max_free := 99, cap := HAND_CAPACITY, tight := 0) -> PackedInt32Array:
 	var n := pos.size()
 	var cov := cover_lists(pos)
 	var top: Array[int] = []
@@ -114,6 +116,7 @@ static func generate(pos: Array, n_types: int, max_open: int, spread: float, kin
 			top.append(i)
 	var best := PackedInt32Array()
 	var best_free := 1 << 30
+	var best_rate := 2.0
 	for attempt in 80:
 		var order := _removal_order(n, cov)
 		var is_top := PackedByteArray()
@@ -127,12 +130,93 @@ static func generate(pos: Array, n_types: int, max_open: int, spread: float, kin
 		if not verify(cov, types, order, cap):
 			continue
 		var f := free_triples(types, top)
-		if f <= max_free:
+		if f <= max_free and tight <= 0:
 			return types
+		if tight > 0 and f <= max_free:
+			var rate := win_rate(cov, types, cap, PLAYOUTS)
+			# keep the hardest one that a player not planning ahead still
+			# sometimes wins (a few routes, not none), unless all are 0
+			var key := rate if rate > 0.0 else 1.5
+			if key < best_rate:
+				rate = key
+				best_rate = rate
+				best = types
+				best_free = -1
+			tight -= 1
+			if tight == 0:
+				return best
+			continue
 		if f < best_free:
 			best_free = f
 			best = types
 	return best  # closest we found (still solvable), or empty if none
+
+
+const PLAYOUTS := 24
+
+
+## How often a player who doesn't plan ahead wins: they finish a match when
+## they can, otherwise lean towards animals already in the tray or showing
+## more than once, never fill the tray if they can help it, and are a bit
+## random. Lower = fewer good routes through the board.
+static func win_rate(cov: Dictionary, types: PackedInt32Array, cap: int, plays: int) -> float:
+	var wins := 0
+	for k in plays:
+		if playout(cov, types, cap):
+			wins += 1
+	return float(wins) / plays
+
+
+static func playout(cov: Dictionary, types: PackedInt32Array, cap: int) -> bool:
+	var n := types.size()
+	var block := PackedInt32Array()
+	block.resize(n)
+	var free: Array[int] = []
+	for i in n:
+		block[i] = cov["above"][i].size()
+		if block[i] == 0:
+			free.append(i)
+	var hand := {}
+	var size := 0
+	var left := n
+	while left > 0:
+		if free.is_empty():
+			return false
+		var seen := {}
+		for i in free:
+			seen[types[i]] = seen.get(types[i], 0) + 1
+		var pick := -1
+		var best := -1e9
+		for k in free.size():
+			var a: int = types[free[k]]
+			var h: int = hand.get(a, 0)
+			var sc: float
+			if h == 2 or (h + seen[a] >= 3 and size + 3 - h < cap + 1):
+				sc = 100.0 + h * 10.0
+			elif size + 1 >= cap:
+				sc = -1000.0  # would fill the tray
+			else:
+				sc = h * 12.0 + seen[a] * 4.0 + randf() * 14.0
+			if sc > best:
+				best = sc
+				pick = k
+		if best <= -1000.0:
+			return false
+		var i: int = free[pick]
+		free[pick] = free[-1]
+		free.pop_back()
+		left -= 1
+		for b in cov["below"][i]:
+			block[b] -= 1
+			if block[b] == 0:
+				free.append(b)
+		var a: int = types[i]
+		hand[a] = hand.get(a, 0) + 1
+		size += 1
+		if hand[a] == 3:
+			hand[a] = 0
+			size -= 3
+	return true
 
 
 ## A legal order of removing every tile: top-down, random among uncovered tiles.
@@ -327,7 +411,7 @@ static func build_level(n: int, kinds_total: int, cap := HAND_CAPACITY) -> Dicti
 		var pl := LevelData.plan(n)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = pl["seed"]
-		pos = LayoutBuilder.build(pl["shape"], pl["style"], pl["hex"], pl["rot"], pl["flip"], cfg["tiles"], rng, cfg["flat"])
+		pos = LayoutBuilder.build(pl["shape"], pl["style"], pl["hex"], pl["rot"], pl["flip"], cfg["tiles"], rng, cfg["flat"], n > 3)
 		name = pl["name"]
 	var count := pos.size()
 	# enough different animals that the uncovered tiles at the start can show
@@ -343,7 +427,7 @@ static func build_level(n: int, kinds_total: int, cap := HAND_CAPACITY) -> Dicti
 	var n_types := mini(want, mini(kinds_total, count / 3))
 	var max_open: int = mini(cfg["open"], cap - 2)
 	var max_free: int = cfg["free"] if li < 0 else 1
-	var types := generate(pos, n_types, max_open, cfg["spread"], kinds_total, max_free, cap)
+	var types := generate(pos, n_types, max_open, cfg["spread"], kinds_total, max_free, cap, cfg.get("tight", 0))
 	if types.is_empty():
 		# very rare: fall back to triples kept closer together, which always fits
 		types = generate(pos, n_types, 1, 0.3, kinds_total, 99, cap)
