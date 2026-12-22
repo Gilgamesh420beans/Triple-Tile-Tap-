@@ -18,6 +18,7 @@ func _run() -> void:
 	Settings.adfree_year_until = 0.0
 	Settings.adfree_ten_until = 0.0
 	Settings.slot6_owned = false
+	Settings.set_beginner_view(false)
 	var fails := 0
 	var designs := {}
 	var t0 := Time.get_ticks_msec()
@@ -66,6 +67,39 @@ func _run() -> void:
 		fails += 1
 		print("FAIL covering rules ", cv)
 	print("covering rules (stacked, staggered, side by side, corners only): ", cv)
+
+	# Very hard levels use their tuned boards (animals and a proven winning order)
+	var tuned := 0
+	var tuned_bad := 0
+	for n in range(1, LevelData.LEVEL_COUNT + 1):
+		var t := BoardGenerator.tuned(n)
+		if not t.has("types"):
+			continue
+		tuned += 1
+		var lvt := BoardGenerator.build_level(n, Animals.pool_size())
+		var same: bool = lvt["tiles"].size() == t["types"].size()
+		if same:
+			for i in lvt["tiles"].size():
+				if lvt["tiles"][i]["type"] != int(t["types"][i]):
+					same = false
+					break
+		if not same:
+			tuned_bad += 1
+	if tuned_bad > 0:
+		fails += 1
+		print("FAIL %d tuned levels no longer match their stored board (re-run tools/tune_levels.py)" % tuned_bad)
+	print("tuned Very hard levels in use: %d" % tuned)
+
+	# a level is the same board every time it's played
+	var r1 := BoardGenerator.build_level(250, Animals.pool_size())
+	var r2 := BoardGenerator.build_level(250, Animals.pool_size())
+	var rep := true
+	for i in r1["tiles"].size():
+		if r1["tiles"][i]["type"] != r2["tiles"][i]["type"]:
+			rep = false
+	if not rep:
+		fails += 1
+		print("FAIL level 250 differs between two builds")
 
 	# New Game+ with one fewer slot: boards must be winnable with 4 slots
 	for n in range(1, LevelData.LEVEL_COUNT + 1, 10):
@@ -211,6 +245,17 @@ func _run() -> void:
 	# Dev mode: every level unlocked, win instantly
 	Settings.dev_mode = true
 	print("Dev mode unlocks up to level %d" % Settings.unlocked_up_to())
+	# Beginner view (dev panel): a fresh player, nothing saved, own state restored after
+	var keep_best := Settings.best_level
+	Settings.set_beginner_view(true)
+	var fresh := Settings.best_level == 0 and not Settings.dev_mode and Settings.unlocked_up_to() == 1 and not Settings.ngp_unlocked
+	Settings.best_level = 7
+	Settings.save_now()  # must not write while in beginner view
+	Settings.set_beginner_view(false)
+	print("Beginner view: fresh player %s, own progress back %s" % [fresh, Settings.best_level == keep_best])
+	if not fresh or Settings.best_level != keep_best:
+		fails += 1
+		print("FAIL beginner view")
 	main.start_level(1000)
 	await get_tree().process_frame
 	main._current._dev_win()

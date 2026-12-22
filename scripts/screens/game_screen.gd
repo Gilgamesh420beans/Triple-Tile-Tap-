@@ -671,6 +671,10 @@ func _pause() -> void:
 		o.add_button("Dev: win this level", func():
 			o.close()
 			_dev_win())
+	if Settings.dev_panel_allowed():
+		o.add_button("Dev panel", func():
+			o.close()
+			DevPanel.open(main, false))
 	main.add_overlay(o)
 
 

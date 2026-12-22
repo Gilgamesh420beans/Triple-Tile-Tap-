@@ -48,3 +48,7 @@ func _ready() -> void:
 	row.add_child(s1)
 	row.add_child(s2)
 	col.add_child(row)
+	if Settings.dev_panel_allowed():
+		# Godot editor only
+		var d := UI.button("Dev panel" + ("  ·  beginner view on" if Settings.beginner_view else ""), false, func(): DevPanel.open(main))
+		col.add_child(d)

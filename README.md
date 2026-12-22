@@ -40,14 +40,26 @@ Made in memory of a kind and strong grandmother.
   tile jumps into the tray.
 - **Out of space pop-up:** when the tray fills, offers Rewind or God tile (if the level's
   powerup is unused), the 6th slot purchase, Try again, or Main menu.
-- **Harder boards:** more layers, and the matches for most top-layer tiles are buried
-  lower down. Every board is checked to be winnable with 5 slots (4 in New Game+ minus
-  one). `tests/difficulty_report.gd` prints layers and difficulty per level.
+- **Difficulty:** levels 1-3 Tutorial, 4-19 Easy, 20-49 Medium, 50-99 Hard, then from 100 a
+  repeating Medium, Hard, **Very hard** (the hidden-letter levels 100-108 stay Medium).
+  Every level is the same board every time it's played. Every board is checked to be
+  winnable with 5 slots (4 in New Game+ minus one). `tests/difficulty_report.gd` prints
+  layers and difficulty per level.
+- **Very hard levels** are Cascade boards (rows of tiles that each overlap the next, with a
+  spine covering the row starts, so one tile is free at the start). Their animals are tuned
+  with an exact solver (`tools/solver.c`, run by `python3 tools/tune_levels.py`) so that
+  almost every decision has a losing pick and only a few safe deviations exist in the
+  whole game. Results are stored in `data/level_seeds.json`; the game checks the stored
+  winning order still works when the level loads. Re-run the tuner if layouts change.
 - **Purchases:** ad-free for 1 year (auto-renewing, ~$1), ad-free for 10 years (~$10),
   6th tray slot forever (~$2), plus Restore purchases.
 - **Test mode:** without the plugins (Windows, editor), ads and purchases are simulated.
-- **Dev mode:** every level unlocked, unlimited boosters, no ads, "Win this level". Only in
+- **Dev mode:** every level unlocked, unlimited powerups, no ads, "Win this level". Only in
   the editor and in exports with the custom feature `dev_tools`; never in App Store builds.
+- **Dev panel** (Godot editor only; main menu and pause menu): set levels finished, New
+  Game+ (unlocked / playing / one fewer slot), the 6th slot and ad-free, and **Beginner
+  view**, which shows the game exactly as a brand-new player sees it without touching your
+  own save.
 - Every board is guaranteed solvable: the generator plays out a legal order first,
   assigns the animals in threes along it, then replays it with the tray rules.
 

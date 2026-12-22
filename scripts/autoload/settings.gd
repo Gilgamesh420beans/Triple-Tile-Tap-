@@ -34,6 +34,14 @@ var adfree_ten_until := 0.0       # unix time; from the 10-year purchase
 var dev_mode := false
 var dev_visible := false
 
+# Developer panel (Godot editor only): "Beginner view" swaps in a brand-new
+# player's state so you see exactly what a first-time player sees. Nothing is
+# saved while it's on, and your own state comes back when it's turned off.
+var beginner_view := false
+var _snapshot := {}
+const PLAYER_STATE := ["best_level", "player_name", "ngp_unlocked", "ngp_mode", "ngp_best", "ngp_minus_slot",
+	"ngp_clears", "slot6_owned", "adfree_year_until", "adfree_ten_until", "dev_mode"]
+
 
 func _notification(what: int) -> void:
 	# iPhone: the app can be closed from the app switcher at any time after it
@@ -88,6 +96,8 @@ func save() -> void:
 
 func save_now() -> void:
 	_save_pending = false
+	if beginner_view:
+		return  # trying things out as a new player: don't touch the real save
 	var c := ConfigFile.new()
 	c.set_value("audio", "music_on", music_on)
 	c.set_value("audio", "music_vol", music_vol)
@@ -116,6 +126,39 @@ func best() -> int:
 
 func next_level() -> int:
 	return mini(best() + 1, LevelData.LEVEL_COUNT)
+
+
+## The developer panel only exists when running inside the Godot editor.
+static func dev_panel_allowed() -> bool:
+	return OS.has_feature("editor")
+
+
+func set_beginner_view(on: bool) -> void:
+	if on == beginner_view:
+		return
+	if on:
+		_snapshot.clear()
+		for k in PLAYER_STATE:
+			_snapshot[k] = get(k)
+		best_level = 0
+		player_name = ""
+		ngp_unlocked = false
+		ngp_mode = false
+		ngp_best = 0
+		ngp_minus_slot = false
+		ngp_clears = 0
+		slot6_owned = false
+		adfree_year_until = 0.0
+		adfree_ten_until = 0.0
+		dev_mode = false
+		beginner_view = true
+		changed.emit()
+	else:
+		beginner_view = false
+		for k in _snapshot:
+			set(k, _snapshot[k])
+		_snapshot.clear()
+		save()
 
 
 static func dev_allowed() -> bool:

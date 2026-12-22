@@ -24,10 +24,20 @@ const CORNER := 0.36
 const MIN_AREA := 0.04
 
 
+## Boards with no tile directly on top of another (Summit, Cascade) don't need
+## any lift: the half-tile stagger already shows what's on top.
 static func lift_for(pos: Array) -> float:
 	var zmax := 0
+	var spots := {}
+	var direct := false
 	for p in pos:
 		zmax = maxi(zmax, p.z)
+		var k := Vector2i(p.x, p.y)
+		if spots.has(k):
+			direct = true
+		spots[k] = true
+	if not direct:
+		return 0.0
 	return clampf(1.0 / maxf(zmax, 1.0), LIFT_MIN, LIFT_MAX)
 
 
@@ -107,7 +117,9 @@ static func _in_rounded(px: float, py: float, ax: float, ay: float, bx: float, b
 ## size the board must be solvable with.
 ## tight: on harder levels, compare this many winnable arrangements and keep the
 ## one an ordinary player wins least often (fewest good routes through it).
-static func generate(pos: Array, n_types: int, max_open: int, spread: float, kinds_total: int, max_free := 99, cap := HAND_CAPACITY, tight := 0) -> PackedInt32Array:
+## pressure: keep the tray as full as the hidden winning order allows (Very hard),
+## so most wrong picks overflow the tray.
+static func generate(pos: Array, n_types: int, max_open: int, spread: float, kinds_total: int, max_free := 99, cap := HAND_CAPACITY, tight := 0, pressure := false) -> PackedInt32Array:
 	var n := pos.size()
 	var cov := cover_lists(pos)
 	var top: Array[int] = []
@@ -123,7 +135,7 @@ static func generate(pos: Array, n_types: int, max_open: int, spread: float, kin
 		is_top.resize(n)
 		for i in top:
 			is_top[i] = 1
-		var groups := _assign(order, max_open, spread, cap, is_top)
+		var groups := _assign(order, max_open, spread, cap, is_top, pressure)
 		if groups.is_empty():
 			continue
 		var types := _label(groups, n_types, kinds_total, is_top)
@@ -249,7 +261,7 @@ static func _removal_order(n: int, cov: Dictionary) -> Array[int]:
 ## that match end up far apart: one on top, the others buried. It also avoids
 ## putting all three tiles of a triple on the top layer.
 ## Returns Array of triples, each [tile, tile, tile]; empty if it got stuck.
-static func _assign(order: Array[int], max_open: int, spread: float, cap: int, is_top: PackedByteArray) -> Array:
+static func _assign(order: Array[int], max_open: int, spread: float, cap: int, is_top: PackedByteArray, pressure := false) -> Array:
 	var n := order.size()
 	var groups: Array = []
 	var open: Array = []  # each entry is [count, group index, top tiles]
@@ -270,7 +282,21 @@ static func _assign(order: Array[int], max_open: int, spread: float, cap: int, i
 		if allowed.is_empty():
 			allowed = allowed_any
 		var choice := -2  # -1 = start a new triple, otherwise index into open
-		if can_start and (allowed.is_empty() or randf() < spread):
+		if pressure:
+			# fill the tray: start a triple if allowed, else grow a single into a
+			# pair, and only finish a pair when nothing else fits
+			if can_start:
+				choice = -1
+			else:
+				for oi in allowed:
+					if open[oi][0] == 1:
+						choice = oi
+						break
+				if choice == -2 and not allowed.is_empty():
+					choice = allowed[0]
+				if choice == -2:
+					return []
+		elif can_start and (allowed.is_empty() or randf() < spread):
 			choice = -1
 		elif not allowed.is_empty():
 			# usually finish the oldest open triple, so its tiles end up far apart
@@ -389,8 +415,30 @@ static func verify(cov: Dictionary, types: PackedInt32Array, order: Array, cap: 
 
 ## Returns {cfg, name, letter, tiles: Array of {id, pos: Vector3i, type, gold}, ok}.
 ## The design is fixed per level number; the animals change every attempt.
+## Which candidate board each tuned level uses (written by tools/tune_levels.py
+## after checking every candidate with an exact solver). Missing = candidate 0.
+const SEEDS_FILE := "res://data/level_seeds.json"
+static var _seeds := {}
+static var _seeds_loaded := false
+
+
+static func tuned(n: int) -> Dictionary:
+	if not _seeds_loaded:
+		_seeds_loaded = true
+		var f := FileAccess.open(SEEDS_FILE, FileAccess.READ) if FileAccess.file_exists(SEEDS_FILE) else null
+		if f:
+			var d = JSON.parse_string(f.get_as_text())
+			if d is Dictionary:
+				_seeds = d.get("levels", {})
+	return _seeds.get(str(n), {})
+
+
 ## cap: tray size the board must be solvable with (4 in New Game+ with one fewer slot).
-static func build_level(n: int, kinds_total: int, cap := HAND_CAPACITY) -> Dictionary:
+## candidate: which of the level's candidate boards to build (-1 = the tuned one).
+## The same level, cap and candidate always give exactly the same board.
+static func build_level(n: int, kinds_total: int, cap := HAND_CAPACITY, candidate := -1) -> Dictionary:
+	if candidate < 0:
+		candidate = int(tuned(n).get("candidate", 0)) if cap == HAND_CAPACITY else 0
 	var cfg := LevelData.level_cfg(n)
 	var pos: Array = []
 	var gold_count := 0
@@ -407,6 +455,11 @@ static func build_level(n: int, kinds_total: int, cap := HAND_CAPACITY) -> Dicti
 		pos = built["tiles"]
 		gold_count = built["letter_count"]
 		name = "Hidden letter" if ch != "♥" else "Hidden heart"
+	elif cfg.get("cascade", false):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([n, "cascade"])
+		pos = LayoutBuilder.cascade(cfg["rows"], cfg["length"], rng.randf() < 0.5, rng.randf() < 0.5, rng)
+		name = "Cascade"
 	else:
 		var pl := LevelData.plan(n)
 		var rng := RandomNumberGenerator.new()
@@ -425,13 +478,28 @@ static func build_level(n: int, kinds_total: int, cap := HAND_CAPACITY) -> Dicti
 	if n > 3:
 		want = maxi(want, int(ceil(top / 2.0)))
 	var n_types := mini(want, mini(kinds_total, count / 3))
+	# every random choice below comes from this seed, so the board is repeatable
+	seed(hash([n, cap, candidate, "triple-tile-tap"]))
+	var tuned_lv := tuned(n) if cap == HAND_CAPACITY else {}
 	var max_open: int = mini(cfg["open"], cap - 2)
 	var max_free: int = cfg["free"] if li < 0 else 1
-	var types := generate(pos, n_types, max_open, cfg["spread"], kinds_total, max_free, cap, cfg.get("tight", 0))
+	var types := PackedInt32Array()
+	if tuned_lv.has("types") and tuned_lv.has("order"):
+		# a board improved by tools/tune_levels.py: use its animals, after
+		# checking its stored winning order still works on this layout
+		var tt := PackedInt32Array(tuned_lv["types"])
+		var oo: Array[int] = []
+		for x in tuned_lv["order"]:
+			oo.append(int(x))
+		if tt.size() == count and oo.size() == count and verify(cov0, tt, oo, cap):
+			types = tt
+	if types.is_empty():
+		types = generate(pos, n_types, max_open, cfg["spread"], kinds_total, max_free, cap, cfg.get("tight", 0), cfg.get("pressure", false))
 	if types.is_empty():
 		# very rare: fall back to triples kept closer together, which always fits
 		types = generate(pos, n_types, 1, 0.3, kinds_total, 99, cap)
+	randomize()  # back to unpredictable for everything else in the game
 	var tiles: Array = []
 	for i in count:
 		tiles.append({"id": i, "pos": pos[i], "type": types[i] if types.size() > 0 else 0, "gold": li >= 0 and pos[i].z == 0})
-	return {"cfg": cfg, "name": name, "letter": li, "tiles": tiles, "ok": types.size() > 0, "gold_count": gold_count}
+	return {"cfg": cfg, "name": name, "letter": li, "tiles": tiles, "ok": types.size() > 0, "gold_count": gold_count, "candidate": candidate}

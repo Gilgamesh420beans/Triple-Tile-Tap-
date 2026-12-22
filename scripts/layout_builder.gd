@@ -162,6 +162,42 @@ static func _pyramid(base: Array, rng: RandomNumberGenerator) -> Array:
 	return layers
 
 
+## Very hard boards. Rows of tiles where each tile overlaps the next one
+## (staggered, like falling dominoes), so only one tile per row is free, plus
+## a "spine" down one side whose tiles cover the start of every row. At the
+## start only the top of the spine is free; each row opens as the spine is
+## dug down. You see three quarters of every tile, but at any moment only a
+## handful can be taken, so the order matters at almost every step.
+## rows: 5-6. length: tiles in a row (13-17). mirror: spine on the right.
+## flip: spine starts at the bottom.
+static func cascade(rows: int, length: int, mirror: bool, flip: bool, rng: RandomNumberGenerator) -> Array:
+	var pos: Array = []
+	# rows are 4 units apart so each row's first tile sits exactly half a tile
+	# from the spine tiles over it (a clean stagger, never a sideways half-overlap)
+	var spine := 4 * rows - 1
+	var top := length - 1  # z of the first tile of each row
+	for j in spine:
+		pos.append(Vector3i(-1 - (j % 2), j - 1, top + spine - j))
+	for r in rows:
+		var l := length - rng.randi_range(0, 2)  # slightly ragged right edge
+		for k in l:
+			pos.append(Vector3i(k, 4 * r + (k % 2), top - k))
+	# take tiles off row ends (the deepest tiles) until it divides by 3
+	while pos.size() % 3 != 0:
+		var deepest := 0
+		for i in pos.size():
+			if pos[i].z < pos[deepest].z:
+				deepest = i
+		pos.remove_at(deepest)
+	var ymax := 0
+	for p in pos:
+		ymax = maxi(ymax, p.y)
+	var out: Array = []
+	for p in pos:
+		out.append(Vector3i(-p.x if mirror else p.x, ymax - p.y if flip else p.y, p.z))
+	return out
+
+
 static func _base(shape: String, w: int, h: int, hex: bool, rot: int, flip: bool) -> Array:
 	var out: Array = []
 	for j in h:

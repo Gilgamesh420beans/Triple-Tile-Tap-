@@ -88,7 +88,9 @@ func _fill() -> void:
 					b.text = "%d\n%s" % [n, Shapes.MESSAGE[li]]
 		elif n <= best:
 			bg = Color("ffe9b0")
-		elif LevelData.tier_name(n) in ["Hard", "Challenge"]:
+		elif LevelData.tier_name(n) == "Very hard":
+			bg = Color("f7b8a8")
+		elif LevelData.tier_name(n) == "Hard":
 			bg = Color("ffd9cc")
 		b.add_theme_stylebox_override("normal", UI.box(bg, UI.TILE_EDGE, 20, 6))
 		b.add_theme_font_size_override("font_size", 28)
